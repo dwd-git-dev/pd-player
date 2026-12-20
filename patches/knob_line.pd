@@ -1,0 +1,16 @@
+#N canvas 0 0 300 200 10;
+#X text 20 10 k1 (0..1) scaled to 0..0.5 drives the gain through line~;
+#X obj 20 20 r k1;
+#X obj 20 45 * 0.5;
+#X floatatom 20 65 5 0 0 0 - - - 0;
+#X obj 20 85 line~;
+#X obj 90 20 osc~ 220;
+#X obj 90 50 *~ 0;
+#X obj 90 110 dac~;
+#X connect 0 0 1 0;
+#X connect 1 0 2 0;
+#X connect 2 0 3 0;
+#X connect 3 0 5 1;
+#X connect 4 0 5 0;
+#X connect 5 0 6 0;
+#X connect 5 0 6 1;

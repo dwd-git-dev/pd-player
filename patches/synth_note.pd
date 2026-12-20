@@ -1,0 +1,12 @@
+#N canvas 0 0 300 200 10;
+#X text 20 10 engine patch: notein -> mtof -> osc~;
+#X obj 20 20 notein;
+#X obj 20 45 mtof;
+#X obj 20 70 osc~;
+#X obj 20 100 *~ 0.5;
+#X obj 20 130 dac~;
+#X connect 0 0 1 0;
+#X connect 1 0 2 0;
+#X connect 2 0 3 0;
+#X connect 3 0 4 0;
+#X connect 3 0 4 1;

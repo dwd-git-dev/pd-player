@@ -1,0 +1,8 @@
+# build tools for the host (dev only, never shipped)
+.devtools/
+out/
+*.exe
+*.obj
+*.o
+*.wav
+*.ppm

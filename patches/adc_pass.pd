@@ -1,0 +1,10 @@
+#N canvas 0 0 300 200 10;
+#X text 20 10 stereo adc~ passthrough at half level;
+#X obj 20 20 adc~;
+#X obj 20 60 *~ 0.5;
+#X obj 120 60 *~ 0.5;
+#X obj 20 100 dac~;
+#X connect 0 0 1 0;
+#X connect 0 1 2 0;
+#X connect 1 0 3 0;
+#X connect 2 0 3 1;

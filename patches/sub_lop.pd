@@ -1,0 +1,14 @@
+#N canvas 0 0 300 200 10;
+#X text 20 10 440 Hz through a subpatch holding lop~ 800;
+#X obj 40 40 osc~ 440;
+#N canvas 0 0 200 100 sub 0;
+#X obj 10 10 inlet~;
+#X obj 10 30 lop~ 800;
+#X obj 10 50 outlet~;
+#X connect 0 0 1 0;
+#X connect 1 0 2 0;
+#X restore 40 80 pd sub;
+#X obj 40 110 dac~;
+#X connect 0 0 1 0;
+#X connect 1 0 2 0;
+#X connect 1 0 2 1;

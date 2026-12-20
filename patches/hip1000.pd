@@ -1,0 +1,10 @@
+#N canvas 0 0 300 200 10;
+#X text 20 10 100 Hz sine through hip~ 1000;
+#X obj 20 30 osc~ 100;
+#X obj 20 60 hip~ 1000;
+#X obj 20 90 *~ 0.5;
+#X obj 20 120 dac~;
+#X connect 0 0 1 0;
+#X connect 1 0 2 0;
+#X connect 2 0 3 0;
+#X connect 2 0 3 1;

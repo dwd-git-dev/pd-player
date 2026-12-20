@@ -1,0 +1,12 @@
+#N canvas 0 0 300 200 10;
+#X text 20 10 phasor~ made bipolar and scaled to +/-0.5;
+#X obj 20 20 phasor~ 100;
+#X obj 20 50 *~ 2;
+#X obj 20 80 -~ 1;
+#X obj 20 110 *~ 0.5;
+#X obj 20 140 dac~;
+#X connect 0 0 1 0;
+#X connect 1 0 2 0;
+#X connect 2 0 3 0;
+#X connect 3 0 4 0;
+#X connect 3 0 4 1;
