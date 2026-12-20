@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks runtime/ (the code that would ship in the pack) against the unit rules:
 no floating point, no allocation or string library calls, no 64-bit integers,
-no division or remainder except by a constant literal or a sizeof expression.
+no division or remainder at all (a constant divisor such as / 10 still becomes
+a libgcc helper call on the Blackfin; only the build-time sizeof ratio is allowed).
 Run: python tools/check_rules.py
 """
 import pathlib, re, sys
@@ -31,10 +32,12 @@ def main():
             rest = code[m.end():].lstrip()
             if m.end() < len(code) and code[m.end()] in "/*=":
                 continue
-            if re.match(r"(\d|sizeof\b|PD_[A-Z0-9_]+\b)", rest):
+            before = code[:m.start()].rstrip()
+            if (m.group(0) == "/" and re.search(r"sizeof\s*\([^()]*\)$", before)
+                    and re.match(r"sizeof\s*\(", rest)):
                 continue
             line = code.count("\n", 0, m.start()) + 1
-            problems.append("%s:%d: '%s' is not followed by a constant" % (path.name, line, m.group(0)))
+            problems.append("%s:%d: '%s' is not allowed (no division or remainder in runtime/)" % (path.name, line, m.group(0)))
     if problems:
         print("\n".join(problems))
         print("%d problem(s)" % len(problems))

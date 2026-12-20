@@ -22,12 +22,17 @@ static inline void err_ch(PdError* e, char c) {
 }
 
 static inline void err_int(PdError* e, int32_t v) {
-    char buf[12];
-    int n = 0;
+    // Decimal digits by repeated subtraction of powers of ten: no division or remainder helper.
+    static const uint32_t kPow10[10] = {1000000000u, 100000000u, 10000000u, 1000000u, 100000u,
+                                        10000u,      1000u,      100u,      10u,     1u};
     uint32_t u = v < 0 ? (uint32_t)(-(v + 1)) + 1u : (uint32_t)v;
     if (v < 0) err_ch(e, '-');
-    do { buf[n++] = (char)('0' + (u % 10u)); u /= 10u; } while (u && n < 12);
-    while (n) err_ch(e, buf[--n]);
+    bool lead = true;
+    for (int i = 0; i < 10; ++i) {
+        char digit = '0';
+        while (u >= kPow10[i]) { u -= kPow10[i]; ++digit; }
+        if (!lead || digit != '0' || i == 9) { err_ch(e, digit); lead = false; }
+    }
 }
 
 // A non-owning string slice into a char pool.

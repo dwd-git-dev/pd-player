@@ -27,23 +27,19 @@ commands, the checks that pass, and the next steps for whoever continues.
 
 ## Build and test on the computer
 
-Needs a C++17 host compiler and Python 3. On this machine neither is on `PATH`; the
-working setup is:
-
-```
-# compiler: zig c++ (installed once under .devtools/, ignored by git)
-C:\temp\test\pdgo\.devtools\ziglang\ziglang\zig.exe c++ -std=c++17 ...
-# Python:
-C:\Users\Deali\.local\bin\python3.13.exe
-```
+Needs a C++17 host compiler and Python 3. On the development machine neither is on
+`PATH`; the working setup is a C++17 compiler (`zig c++`, installed once under
+`.devtools/`, ignored by git; run it by its path) and a Python 3 interpreter run by
+its path. With both on `PATH`, run `python tools/check_rules.py` and the compile
+lines below.
 
 `tools/host.sh` holds the compile lines for a POSIX shell; the exact PowerShell
 commands, render options and expected results are in `docs/status.md`.
 
 ## Rules of the project
 
-- No floating point, no `malloc`/`memcpy`/`memset`, no division or remainder by a
-  variable, no 64-bit multiply in `runtime/` or in any pack code.
+- No floating point, no `malloc`/`memcpy`/`memset`, no division or remainder, no
+  64-bit multiply in `runtime/` or in any pack code.
 - No Pure Data, libpd or WebPd source. Objects are written from the DSP maths;
   those projects are references only (see `NOTICE.md`).
 - No firmware files, unit logs, pictures of a unit, or personal/unit identifiers

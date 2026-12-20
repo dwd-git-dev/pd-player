@@ -121,8 +121,9 @@ everything else is handed over through `reset` on the display thread or events.
 
 ## On this machine
 
-- C++ host compiler: `C:\temp\test\pdgo\.devtools\ziglang\ziglang\zig.exe c++ -std=c++17`
-  (installed with `uv pip install --target .devtools/ziglang ziglang`; `g++`/`cl` are
-  not installed and clang has no linker libs).
-- Python: `C:\Users\Deali\.local\bin\python3.13.exe`.
+- C++ host compiler: Zig's `zig c++` from `.devtools/ziglang/` (gitignored;
+  installed there with `uv pip install --target .devtools/ziglang ziglang`;
+  `g++`/`cl` are not installed and clang has no linker libs), run as
+  `.devtools/ziglang/ziglang/zig.exe c++ -std=c++17`.
+- Python 3.13: installed outside `PATH`; call it by its own path.
 - Never put `.devtools/`, `out/`, firmware, unit logs or identifiers in the repository.

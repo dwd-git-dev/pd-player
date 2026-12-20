@@ -22,25 +22,28 @@ there is no page or unit glue yet.
 | `host/main.cpp` | `pdgo-host`: parse + build + render a `.pd` to 16-bit stereo WAV, with inputs on the command line |
 | `patches/*.pd` | nine small patches used for rendering checks |
 | `tools/gen_tables.py` | writes `runtime/pd_tables.h` |
-| `tools/check_rules.py` | scans `runtime/` for forbidden tokens (float/double, alloc, string lib, 64-bit, division by a non-constant); currently clean |
+| `tools/check_rules.py` | scans `runtime/` for forbidden tokens (float/double, alloc, string lib, 64-bit, any division or remainder except the `sizeof` ratio); currently clean |
 | `docs/pd-subset.md` | exactly what `.pd` constructs and objects are handled, and the limits |
 
 `runtime/` is plain integer C++17 with no allocation, no float, no string
-library, no 64-bit multiply and no division by a variable. `Document`,
-`Program` and `PdWork` are fixed-size plain structs so they can sit in a
-memory ask on the unit later; the host puts them in static storage.
+library, no 64-bit multiply and no division or remainder (a constant `% 10` or
+`/ 10` still calls libgcc's `___divsi3`/`___modsi3` on the Blackfin; there is
+none left). `Document`, `Program` and `PdWork` are fixed-size plain structs so
+they can sit in a memory ask on the unit later; the host puts them in static
+storage.
 
 ## How to build and test here
 
 Compiler: Zig's `zig c++` (installed once under `.devtools/`, gitignored), since
-this machine has no MSVC linker libraries and no `g++`/`cl`. Python 3.13 is at
-`C:\Users\Deali\.local\bin\python3.13.exe`.
+this machine has no MSVC linker libraries and no `g++`/`cl`. Python 3.13 is
+installed outside `PATH`; call it by its own path.
 
-PowerShell, from `C:\temp\test\pdgo`:
+PowerShell, from the `pdgo` root (put the local paths of `zig` and `python` in
+`$zig` and `$py`):
 
 ```powershell
-$zig = 'C:\temp\test\pdgo\.devtools\ziglang\ziglang\zig.exe'
-$py  = 'C:\Users\Deali\.local\bin\python3.13.exe'
+$zig = '<zig.exe path>'
+$py  = '<python.exe path>'
 $flags = '-std=c++17','-O1','-Wall','-Wextra','-Iruntime'
 & $py tools\check_rules.py
 & $zig c++ @flags host\tests.cpp runtime\pd_parse.cpp runtime\pd_build.cpp runtime\pd_run.cpp -o out\tests.exe
@@ -55,6 +58,50 @@ $flags = '-std=c++17','-O1','-Wall','-Wextra','-Iruntime'
 `tools/host.sh` does the same for a POSIX shell. `pdgo-host` options are in
 its usage text (`--engine`, `--blocks`, `--knob 1..8 V`, `--pitch`, `--gate`,
 `--vel`, `--note`, `--adc-hz`, `--adc-level`).
+
+### Blackfin compile check
+
+Done once on 2026-12-20 with the open-field checkout's Blackfin+ toolchain
+(`open-xy/local/toolchain/bin`, `bfin-elf-g++`/`bfin-elf-as`/`bfin-elf-objdump`)
+using the flags `tools/module_build.py` uses for a module (`-mcpu=bf707 -O2
+-std=gnu++11 -ffreestanding -fno-exceptions -fno-rtti -fno-threadsafe-statics
+-fno-use-cxa-atexit -fno-asynchronous-unwind-tables -fno-unwind-tables
+-fno-common -fno-tree-loop-distribute-patterns -fomit-frame-pointer
+-nostdinc++ -Wall -Wextra -Werror -Iruntime`), output under `out/bfin/`
+(gitignored):
+
+```powershell
+$bin = '<open-field checkout>\open-xy\local\toolchain\bin'
+$flags = '-mcpu=bf707','-O2','-std=gnu++11','-ffreestanding','-fno-exceptions',
+  '-fno-rtti','-fno-threadsafe-statics','-fno-use-cxa-atexit',
+  '-fno-asynchronous-unwind-tables','-fno-unwind-tables','-fno-common',
+  '-fno-tree-loop-distribute-patterns','-fomit-frame-pointer','-nostdinc++',
+  '-Wall','-Wextra','-Werror','-Iruntime'
+foreach ($f in 'pd_parse','pd_build','pd_run') {
+  & "$bin\bfin-elf-g++.exe" @flags -S -o "out\bfin\$f.s" "runtime\$f.cpp"
+  & "$bin\bfin-elf-as.exe" -mcpu=bf707 -o "out\bfin\$f.o" "out\bfin\$f.s"
+}
+```
+
+Results: all three sources compile and assemble with no warnings; no float or
+divide instructions, no `.ctors`/`.init_array`/`GLOBAL__sub_I` symbols, no
+`ZGV` guards.
+
+| Object | `.text` | `.rodata*` | Undefined symbols |
+| --- | --- | --- | --- |
+| `pd_parse.o` | 5,508 | 460 | none |
+| `pd_build.o` | 10,060 | 1,760 | `pd::pd_canvas_node(pd::Document const*, unsigned long, unsigned long)` (defined in `pd_parse.o`) |
+| `pd_run.o` | 4,296 | 5,764 | none |
+
+Total code + read-only data is about 27.8 KiB, including the three lookup
+tables in `pd_run.o` (5,764 bytes). `pd_build.o` originally called
+`___divsi3`/`___modsi3` because `err_int` used `% 10` and `/ 10`; that was
+replaced by repeated subtraction of powers of ten in `runtime/pd_text.h`, and
+`tools/check_rules.py` now rejects every `/` and `%` in `runtime/` except the
+`sizeof` ratio in `pd_build.cpp`.
+
+This is a compile check only: the objects were not linked into a pack, not
+loaded, and not run on a unit or emulator.
 
 ## Render checks that pass
 
@@ -85,16 +132,17 @@ ignored (or rejected when used as a signal source).
 
 ## Not done yet
 
-- **No pack.** No recipe, card, ask, memory ask, page, picture or pack build.
-  `open-field-repo` was not modified.
+- **No pack or pack glue.** No recipe, card, ask, memory ask, page, picture or
+  pack build. `open-field-repo` was not modified.
 - **No unit glue:** listing the pack folder with `op1f_list`, reading the
   chosen `.pd` in chunks with `op1f_read`/`op1f_read_part`, holding
   `Document`/`Program`/`PdWork` in memory asks, building on the frame thread,
   knob/note values into `PdInputs`, `dac~`/`adc~` hookup, switching patches,
   showing load errors on the page.
-- **No unit or Blackfin compile.** Only the host compiler has built this.
-  `pd_build` uses 256-step recursion guards and loops; stack depth and cycle
-  cost on the Blackfin are unmeasured.
+- **Compiled for the Blackfin, never linked or run there.** The three runtime
+  sources build to objects with the open-field toolchain (see above), but no
+  pack was linked, nothing ran in op1emu, and `pd_build`'s 256-step recursion
+  guards and loops make stack depth and cycle cost on the Blackfin unmeasured.
 - **No sound on a unit.** Nothing here is known to work on the OP-1 Field
   until its owner installs and runs it.
 
@@ -155,8 +203,10 @@ ignored (or rejected when used as a signal source).
 
 - Never copy/install anything to a unit, push, publish, open a PR, or include
   firmware, unit logs, unit pictures or personal identifiers in the repo.
-- Do not touch `C:\temp\test\open-field-repo` (it has uncommitted owner work).
+- Do not touch the sibling `open-field-repo` checkout (it has uncommitted owner
+  work, including a staged `tools/pack_build.py`). Use its tools and toolchain
+  read-only.
+- `pdgo` is a local git repository (`master`), never pushed. `.devtools/`,
+  `out/` and generated WAVs are ignored.
 - `runtime/` changes must keep `tools/check_rules.py` clean.
 - Nothing is claimed to work on a unit until its owner has tried it there.
-- `C:\temp\test\pdgo` is not a git repository yet; `.devtools/`, `out/` and
-  generated WAVs are ignored if it becomes one.
