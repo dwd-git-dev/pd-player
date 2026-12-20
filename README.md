@@ -3,8 +3,9 @@
 A Pure Data player pack for the OP-1 Field (open-field, OS 1.7.3): raw `.pd` files
 are dropped into a folder on the unit and played. No converter, no rebuild.
 
-This is a **draft**. Only the foundations exist, and they run on the computer only.
-Nothing has been built as a pack or tried on a unit.
+This is a **draft**. The runtime and an effect pack glue are built and tested on
+the computer (host tests + Blackfin compile + `pdgo.pack` build/check). Nothing
+has been run in op1emu or tried on a unit.
 
 ## What is here
 
@@ -15,7 +16,8 @@ Nothing has been built as a pack or tried on a unit.
 | `docs/pd-subset.md` | the `.pd` text format as parsed, the object set, patch conventions |
 | `docs/status.md` | what is built, tested, and the next steps |
 | `runtime/` | portable C++ (no float, no malloc, no 64-bit multiply, no variable division): fixed point, `.pd` parser, graph builder, object library and runner |
-| `host/` | a computer-side harness: render a `.pd` to WAV, run the tests |
+| `pack/` | effect pack glue (`pdgo.cpp`), recipe, generated card |
+| `host/` | computer-side harness: render a `.pd` to WAV, run runtime and glue tests |
 | `patches/` | small `.pd` files in the subset, used by the tests |
 | `tools/` | `gen_tables.py` (generates `runtime/pd_tables.h`), `check_rules.py` (scans `runtime/` for forbidden constructs), `host.sh` (build and test) |
 | `NOTICE.md` | third-party references and licences |

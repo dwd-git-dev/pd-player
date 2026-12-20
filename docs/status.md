@@ -4,8 +4,10 @@ Updated 2026-12-20. This page is for whoever picks the work up next.
 
 **Short version:** the foundations run on the computer. A `.pd` file using the
 Tier 0 subset can be parsed, built and rendered to WAV, and the host tests
-pass. Nothing has been built as a pack, nothing has been tried on a unit, and
-there is no page or unit glue yet.
+pass. The effect pack glue (`pack/pdgo.cpp` + `pack/recipe.json` + generated
+`pack/pdgo_card.s`) compiles on host and for the Blackfin, the host glue test
+passes, and `out/pdgo.pack` builds and passes `pack_build.py check`. Nothing has
+been run in op1emu or on a unit; no sound has been heard from any unit.
 
 ## Built and tested on the computer
 
@@ -18,28 +20,27 @@ there is no page or unit glue yet.
 | `runtime/pd_program.h` | `Program` (values, objects, schedule order, buffer count, state words); `pd_reset`, `pd_instance_bytes` |
 | `runtime/pd_build.h/.cpp` | `Document` -> `Program`: object table, argument checks, subpatch flattening through `inlet~`/`outlet~` and `inlet`/`outlet`, control value nodes, wiring, loop rejection, topological schedule, state and buffer accounting, error messages |
 | `runtime/pd_run.h/.cpp` | one block: evaluate control values, run the scheduled objects (osc~, phasor~, noise~, sig~, line~, *~ +~ -~ /~, clip~, lop~, hip~, adc~, dac~), write Q1.31 stereo |
+| `pack/pdgo.cpp` | level-8 effect glue: frame/input/shown/process, memory ask, folder list/read, parse+build into inactive slot then atomic-ish swap, page painting, error/status display |
+| `pack/recipe.json` | pack recipe (effect `pdgo` on `punch`, 4 params k1..k4, memory ask `pdgo_work` 2,475,912 bytes, folder default `pdgo`) |
+| `pack/pdgo_card.s` | generated card (by `pack_build.py card`); not edited by hand |
 | `host/tests.cpp` | 901,421 checks, 0 failures |
 | `host/main.cpp` | `pdgo-host`: parse + build + render a `.pd` to 16-bit stereo WAV, with inputs on the command line |
+| `host/pack_test.cpp` | host glue test for `pack/pdgo.cpp` (stubbed base helpers): 86 checks, 0 failures |
 | `patches/*.pd` | nine small patches used for rendering checks |
 | `tools/gen_tables.py` | writes `runtime/pd_tables.h` |
 | `tools/check_rules.py` | scans `runtime/` for forbidden tokens (float/double, alloc, string lib, 64-bit, any division or remainder except the `sizeof` ratio); currently clean |
 | `docs/pd-subset.md` | exactly what `.pd` constructs and objects are handled, and the limits |
 
 `runtime/` is plain integer C++17 with no allocation, no float, no string
-library, no 64-bit multiply and no division or remainder (a constant `% 10` or
-`/ 10` still calls libgcc's `___divsi3`/`___modsi3` on the Blackfin; there is
-none left). `Document`, `Program` and `PdWork` are fixed-size plain structs so
-they can sit in a memory ask on the unit later; the host puts them in static
-storage.
+library, no 64-bit multiply and no division or remainder. `Document`, `Program`
+and `PdWork` are fixed-size plain structs. The host puts them in static storage.
 
 ## How to build and test here
 
-Compiler: Zig's `zig c++` (installed once under `.devtools/`, gitignored), since
-this machine has no MSVC linker libraries and no `g++`/`cl`. Python 3.13 is
-installed outside `PATH`; call it by its own path.
+Compiler: Zig `zig c++` (installed once under `.devtools/`, gitignored). Python
+3.13 is installed outside `PATH`; call it by its own path.
 
-PowerShell, from the `pdgo` root (put the local paths of `zig` and `python` in
-`$zig` and `$py`):
+PowerShell, from the `pdgo` root:
 
 ```powershell
 $zig = '<zig.exe path>'
@@ -49,59 +50,49 @@ $flags = '-std=c++17','-O1','-Wall','-Wextra','-Iruntime'
 & $zig c++ @flags host\tests.cpp runtime\pd_parse.cpp runtime\pd_build.cpp runtime\pd_run.cpp -o out\tests.exe
 & out\tests.exe
 & $zig c++ @flags host\main.cpp runtime\pd_parse.cpp runtime\pd_build.cpp runtime\pd_run.cpp -o out\pdgo-host.exe
-& out\pdgo-host.exe patches\sine440.pd --out out\sine440.wav
-& out\pdgo-host.exe patches\synth_note.pd --engine --note 69 --out out\synth_note.wav
-& out\pdgo-host.exe patches\knob_line.pd --knob 1 0.6 --out out\knob_line.wav
-& $py tools\gen_tables.py | Set-Content -Encoding ascii -Path runtime\pd_tables.h
+& $zig c++ -target x86-windows-gnu -std=c++17 -O1 -Wall -Wextra -Werror -DOP1F_HOST -I <open-field-repo>\module -I . pack\pdgo.cpp runtime\pd_parse.cpp runtime\pd_build.cpp runtime\pd_run.cpp host\pack_test.cpp -o out\pack_test.exe
+& out\pack_test.exe
 ```
 
-`tools/host.sh` does the same for a POSIX shell. `pdgo-host` options are in
-its usage text (`--engine`, `--blocks`, `--knob 1..8 V`, `--pitch`, `--gate`,
-`--vel`, `--note`, `--adc-hz`, `--adc-level`).
+The 32-bit host build (`-target x86-windows-gnu`) is used for the pack glue
+test because the card header asserts 4-byte pointers/words.
+
+### Pack build (uses sibling open-field tools read-only)
+
+Run from the open-field repo root with its Python/toolchain; output goes to
+`pdgo/out/` (gitignored). Do not overwrite an existing `--out` file.
+
+```powershell
+$py = '<python.exe path>'
+cd <open-field-repo>
+& $py -I -B tools\pack_build.py card --recipe ..\pdgo\pack\recipe.json --out ..\pdgo\pack\pdgo_card.s
+& $py -I -B tools\pack_build.py build3 --recipe ..\pdgo\pack\recipe.json --profile profiles\op1f-1.7.3.json --out ..\pdgo\out\pdgo.pack --build-dir ..\pdgo\out\pack-build
+& $py -I -B tools\pack_build.py check --pack ..\pdgo\out\pdgo.pack
+```
 
 ### Blackfin compile check
 
-Done once on 2026-12-20 with the open-field checkout's Blackfin+ toolchain
-(`open-xy/local/toolchain/bin`, `bfin-elf-g++`/`bfin-elf-as`/`bfin-elf-objdump`)
-using the flags `tools/module_build.py` uses for a module (`-mcpu=bf707 -O2
--std=gnu++11 -ffreestanding -fno-exceptions -fno-rtti -fno-threadsafe-statics
--fno-use-cxa-atexit -fno-asynchronous-unwind-tables -fno-unwind-tables
--fno-common -fno-tree-loop-distribute-patterns -fomit-frame-pointer
--nostdinc++ -Wall -Wextra -Werror -Iruntime`), output under `out/bfin/`
-(gitignored):
+Done on 2026-12-20 with the open-field checkout's Blackfin+ toolchain using the
+`module_build.py` flags (`-mcpu=bf707 -O2 -std=gnu++11 -ffreestanding ...`).
 
-```powershell
-$bin = '<open-field checkout>\open-xy\local\toolchain\bin'
-$flags = '-mcpu=bf707','-O2','-std=gnu++11','-ffreestanding','-fno-exceptions',
-  '-fno-rtti','-fno-threadsafe-statics','-fno-use-cxa-atexit',
-  '-fno-asynchronous-unwind-tables','-fno-unwind-tables','-fno-common',
-  '-fno-tree-loop-distribute-patterns','-fomit-frame-pointer','-nostdinc++',
-  '-Wall','-Wextra','-Werror','-Iruntime'
-foreach ($f in 'pd_parse','pd_build','pd_run') {
-  & "$bin\bfin-elf-g++.exe" @flags -S -o "out\bfin\$f.s" "runtime\$f.cpp"
-  & "$bin\bfin-elf-as.exe" -mcpu=bf707 -o "out\bfin\$f.o" "out\bfin\$f.s"
-}
-```
-
-Results: all three sources compile and assemble with no warnings; no float or
-divide instructions, no `.ctors`/`.init_array`/`GLOBAL__sub_I` symbols, no
-`ZGV` guards.
+Runtime objects (compile-only):
 
 | Object | `.text` | `.rodata*` | Undefined symbols |
 | --- | --- | --- | --- |
 | `pd_parse.o` | 5,508 | 460 | none |
-| `pd_build.o` | 10,060 | 1,760 | `pd::pd_canvas_node(pd::Document const*, unsigned long, unsigned long)` (defined in `pd_parse.o`) |
+| `pd_build.o` | 10,060 | 1,760 | `pd::pd_canvas_node(...)` (defined in `pd_parse.o`) |
 | `pd_run.o` | 4,296 | 5,764 | none |
 
-Total code + read-only data is about 27.8 KiB, including the three lookup
-tables in `pd_run.o` (5,764 bytes). `pd_build.o` originally called
-`___divsi3`/`___modsi3` because `err_int` used `% 10` and `/ 10`; that was
-replaced by repeated subtraction of powers of ten in `runtime/pd_text.h`, and
-`tools/check_rules.py` now rejects every `/` and `%` in `runtime/` except the
-`sizeof` ratio in `pd_build.cpp`.
+Pack glue object (`pack/pdgo.cpp`, compiled with `-I <open-field-repo>/module`):
 
-This is a compile check only: the objects were not linked into a pack, not
-loaded, and not run on a unit or emulator.
+| Object | `.text` | `.bss` | `.rodata*` | Undefined symbols |
+| --- | --- | --- | --- | --- |
+| `pdgo.o` | 0x1248 (4680) | 0x174 (372) | 0x450 | `op1f_card_pdgo`, `op1f_memory`, `op1f_list`, `op1f_read`, `op1f_log`, `op1f_paint_text`, `op1f_paint_box`, `pd::pd_parse`, `pd::pd_build`, `pd::pd_run` |
+
+No `.data` or `.ctors`/init sections. No `DIV`/`DIVQ`/`FLOAT`/`FIX` instructions.
+`pdgo_process` stack frame is 112 bytes and calls only `op1f_memory` and `pd_run`
+(leaf, 68-byte frame) on the audio path (~180 bytes total, under the 1 KiB
+limit). Compile/link check only: nothing ran on op1emu or a unit.
 
 ## Render checks that pass
 
@@ -110,102 +101,110 @@ All at 16-bit stereo, one second (690 blocks), measured from the WAV:
 | Patch | What it checks | Measured |
 | --- | --- | --- |
 | `sine440.pd` | `osc~ 440 -> *~ 0.5 -> dac~` | 440 crossings/s, peak 0.5000, RMS 0.3535 (-9.0 dBFS) |
-| `sub_lop.pd` | subpatch `inlet~ -> lop~ 800 -> outlet~` | 440 Hz, peak 0.886 (one-pole gain 0.876 at 440 Hz as calculated) |
+| `sub_lop.pd` | subpatch `inlet~ -> lop~ 800 -> outlet~` | 440 Hz, peak 0.886 |
 | `hip1000.pd` | `hip~ 1000` on a 100 Hz sine, then `*~ 0.5` | 100 Hz, peak 0.0498 |
-| `phasor_bipolar.pd` | `phasor~ 100 -> *~ 2 -> -~ 1 -> *~ 0.5` (headroom past ±1) | 100 Hz ramp, peak 0.5000, RMS 0.2887 |
-| `adc_pass.pd` | `adc~` L/R through two `*~ 0.5` to `dac~` L/R, 220 Hz 0.5 Q1.31 input | 220 Hz, peak 0.2500, RMS 0.1768 |
-| `knob_osc.pd` `--knob 1 0.5` | `r k1 -> * 440 -> osc~` | 220 Hz, RMS 0.3535 |
-| `knob_line.pd` `--knob 1 0.6` | `r k1 -> * 0.5 -> floatatom -> line~ -> *~` gain | 220 Hz, peak 0.3000, RMS 0.2121 |
-| `synth_note.pd --engine --note 69` | engine build, 88.2 kHz, 128-frame blocks, `notein -> mtof -> osc~` | 440 Hz, peak 0.5000, RMS 0.3535 |
+| `phasor_bipolar.pd` | `phasor~ 100 -> *~ 2 -> -~ 1 -> *~ 0.5` | 100 Hz ramp, peak 0.5000, RMS 0.2887 |
+| `adc_pass.pd` | `adc~` L/R through `*~ 0.5` to `dac~` L/R, 220 Hz input | 220 Hz, peak 0.2500, RMS 0.1768 |
+| `knob_osc.pd --knob 1 0.5` | `r k1 -> * 440 -> osc~` | 220 Hz, RMS 0.3535 |
+| `knob_line.pd --knob 1 0.6` | `r k1 -> * 0.5 -> floatatom -> line~ -> *~` | 220 Hz, peak 0.3000, RMS 0.2121 |
+| `synth_note.pd --engine --note 69` | engine 88.2 kHz / 128-frame, `notein -> mtof -> osc~` | 440 Hz, peak 0.5000, RMS 0.3535 |
 | `mix_div.pd` | `osc~ 220 +~ osc~ 330 -> /~ 2 -> *~ 0.5` | RMS 0.2500, peak 0.4765 |
 
-`host/tests.cpp` also covers: `mul16`/`mul28`/`mul_shift<31>` against an
-`__int128` reference on edges and 300k random pairs; unit conversions;
-`pd_parse_number`; parser structure with a subpatch, comment and message box;
-Q16.16 control arithmetic (`+ 0.5`, `* 440`); stereo separation (220 Hz left,
-440 Hz right); `clip~`; `noise~` range and state advance; nested subpatches;
-`recip_q16`; engine note 69 and 81, `r pitch`; `adc~` Q1.31 round trip; and
-the error messages for unknown objects, `/ 0`, `/` by a varying value, unbound
-receivers, self and two-box signal loops, `adc~` in an engine, missing `/~`
-divisor, control into `dac~`, symbol message boxes, and GUI boxes being
-ignored (or rejected when used as a signal source).
+Host tests also cover fixed-point multiply edges/randoms (`__int128` ref),
+unit conversions, number parsing, parser structure, Q16.16 control arithmetic,
+stereo separation, `noise~`, nested subpatches, `recip_q16`, `r pitch`, `adc~`
+round trip, and error messages for unknown objects, `/ 0`, variable `/`, unbound
+receivers, signal loops, `adc~` in engine, missing `/~` divisor, control into
+`dac~`, symbol msg boxes, and GUI-box handling.
+
+## Pack glue (host-built, not run on unit/op1emu)
+
+`pack/pdgo.cpp` implements the level-8 effect card glue:
+
+- One memory ask (`pdgo_work`, 2,475,912 bytes, align 16) holds `Document`,
+  `PdWork`, a 256 KiB text buffer, two `PdgoSlot`s (each a `Program`, 67,072-byte
+  scratch buffer and a `gen` word), packed file names, and one `PdError`.
+- Two program slots are double-buffered: frame thread builds into the inactive
+  slot, stores a nonzero generation, compiler barrier, then publishes active
+  slot index. Audio thread reads active slot/gen once per block.
+- Frame thread: waits for memory, lists `.pd` files on first ready and when disk
+  mode closes (not while disk open), compacts/keeps at most 64 names, auto-loads
+  first `.pd` if nothing active, consumes selection/load ticks, keeps previous
+  program on read/parse/build failure and surfaces the error.
+- Input: blue knob press (61) selects next, second press (62) loads; knob clicks
+  (54..57) taken while page is up; T3/turns/other keys left to unit.
+- Page paints status, up to 5 rows around selection (selected boxed with ochre
+  bar), error text (red, up to 2x38 chars), loaded name, off indicator, footer.
+- `process` checks block/state/on/buffers/values, reads memory/active slot,
+  resets state on `fresh` or generation mismatch, clamps k1..k4 to 0..65535
+  (Q16.16 as provided), passes adc in place, runs `pd_run`.
+
+Host glue test (`host/pack_test.cpp`, 32-bit): 86 checks, 0 failures. Covers
+memory wait/log, auto-load, `.pd`-only counting, selection/load, knob-click
+handling, parse/build/read failures keeping old patch, same-frame pick+load,
+disk-close relist preserving playing patch, failed list, 64-name cap, upper-case
+`.PD`, two independent places/states, `fresh` reset, in-place `adc~` pass-through,
+and safety no-ops when off/short block/no state/no values/no memory.
+
+Built pack (not run): `out/pdgo.pack`, 9160 bytes, format 3, body 6128, bss 372,
+linked for `0x8d2f4234`, card of level 8 at 5788, 0 stock changes. `check --pack`
+reports wanted names `pd_run`, `pd_build`, `pd_parse`, `op1f_level_8`,
+`op1f_list`, `op1f_log`, `op1f_memory`, `op1f_paint_box`, `op1f_paint_text`,
+`op1f_read`.
 
 ## Not done yet
 
-- **No pack or pack glue.** No recipe, card, ask, memory ask, page, picture or
-  pack build. `open-field-repo` was not modified.
-- **No unit glue:** listing the pack folder with `op1f_list`, reading the
-  chosen `.pd` in chunks with `op1f_read`/`op1f_read_part`, holding
-  `Document`/`Program`/`PdWork` in memory asks, building on the frame thread,
-  knob/note values into `PdInputs`, `dac~`/`adc~` hookup, switching patches,
-  showing load errors on the page.
-- **Compiled for the Blackfin, never linked or run there.** The three runtime
-  sources build to objects with the open-field toolchain (see above), but no
-  pack was linked, nothing ran in op1emu, and `pd_build`'s 256-step recursion
-  guards and loops make stack depth and cycle cost on the Blackfin unmeasured.
-- **No sound on a unit.** Nothing here is known to work on the OP-1 Field
-  until its owner installs and runs it.
+- **No op1emu run.** op1emu not built/laid out here; needs owner-supplied
+  `unit/install-folder/open-field-os.ldr` and `unit/dump/<date>/storage-1/` (not
+  in workspace; must not be copied into the repo). Pack not installed into an
+  emulator disk or run.
+- **No unit test.** Nothing tried on a unit. No sound heard from any unit.
+- **No engine ask (level 9).** Effect only.
+- **No cycle/cost measurement on target.** 84,000 cycles/call budget declared but
+  not verified on Blackfin; `pd_build` stack/cost unmeasured.
+- **Runtime limits remain:** `line~` jumps only (no ramps); one connection per
+  inlet (no fan-in); unused control boxes not validated; freq/cutoff control-only;
+  `lop~`/`hip~` approximations; `clip~` defaults -1/1; `mtof` clamps 0..127;
+  `notein` outlet 0 only; `floatatom`/single-number msg only; no patch-cost
+  estimator.
+- **Frame-thread load cost:** read+parse+build happens in one frame function call
+  (can stall a frame for large patches). Acceptable for first draft.
+- **`open-field-repo` was not modified** and still contains unrelated owner work.
 
 ## Known gaps and rough edges in the runtime
 
-- `line~` only jumps to the incoming control value each block; there are no
-  two-number messages, so no ramps. `pack`, `metro`, `delay`, `sel`, `tgl`,
-  `trigger`, `random`, `until` and other control objects do not exist yet.
-- Control boxes that feed nothing are not evaluated, so mistakes inside them
-  (for example an unused `/ 0`) are not reported.
-- One connection per inlet; fan-in to one inlet is not summed (Pd sums signal
-  inlets). Use `+~`.
-- Oscillator/phasor frequency, lop~/hip~ cutoff are control-only. `*~ +~ -~`
-  are the only objects with a signal right operand.
-- `clip~` defaults are -1 and 1 (worth checking against Pd's own default later).
-- `mtof` clamps to 0..127; `notein` only provides note number (outlet 0).
-- `floatatom` and `msg` are the only control UI boxes understood; multi-word
-  message boxes are rejected.
-- `lop~`/`hip~` use textbook one-pole coefficients (table lookup for `1-exp`);
-  Pd's own `lop~`/`hip~` shape the cutoff slightly differently. Frequency
-  responses will not match Pd sample for sample.
-- `pd_run` for an engine ignores `gate`, `vel` and the unit's envelope on
-  purpose, but there is no engine glue yet that supplies `Op1fVoiceBlock`
-  fields.
-- Program caps are small (128 objects, 256 values, 256 buffers). Measured
-  with the host compiler: `Document` 1,978,392 bytes, `PdWork` 82,560 bytes,
-  `Program` 7,952 bytes, block scratch 67,072 bytes (effect, 64 frames) or
-  133,120 bytes (engine, 128 frames), plus instance state (`n_state_words`
-  words, at most a few words per object for Tier 0). An effect memory ask of
-  about 2.2 MiB covers all of it; an engine voice ask needs its own copy of
-  the per-voice state and scratch per voice.
+- `line~` only jumps to the incoming control value each block; no ramps.
+- Control boxes that feed nothing are not evaluated.
+- One connection per inlet; fan-in to one inlet is not summed. Use `+~`.
+- Oscillator/phasor frequency, lop~/hip~ cutoff are control-only.
+- `clip~` defaults are -1 and 1.
+- `mtof` clamps to 0..127; `notein` provides outlet 0 only.
+- `floatatom` and `msg` are the only control UI boxes understood.
+- `lop~`/`hip~` are textbook one-pole approximations.
+- `pd_run` for an engine ignores `gate`, `vel` on purpose (no engine glue yet).
+- Program caps are small (128 objects, 256 values, 256 buffers).
 
 ## Next steps (in order)
 
-1. **Pack glue, effect first (level 8):** recipe with `kind: effect`, folder,
-   memory ask big enough for `Document` + `PdWork` + `Program` + state +
-   scratch, a page that lists `.pd` files in the pack folder with `op1f_list`,
-   reads the selected one (chunked if large), calls `pd_parse` then `pd_build`
-   on the frame thread, shows `PdError` text on the page, and calls `pd_run`
-   from `process` with knobs from `op1f_param_get` / knob values. Start from
-   `sf2go`'s file reading and `examples/pluck` for the ask/page pattern, and
-   the card header `module/build_r6e_card.h`.
-2. **Check sizes and costs:** `sizeof(Document)`, `sizeof(PdWork)`,
-   `sizeof(Program)`; floor plan for the memory ask; estimate cycles per frame
-   against the 84,000-cycle effect budget and write the estimate down.
-3. **Engine glue (level 9):** same runtime behind the engine ask, six voices,
-   per-voice state from `voice_bytes`, note/velocity/gate from
-   `Op1fVoiceBlock` into `PdInputs`, `step` left to the unit, stereo option.
-4. **More control first, then DSP:** `line~` ramps with two-value messages and
-   a small control scheduler; `pack`, `metro`, `delay`, `select`, `trigger`,
-   `random`; then filters/delays (`bp~`, `biquad~`, `delwrite~`, `delread~`,
-   `vd~`), `abs~`, `max~`, `min~`, `sqrt~`, `wrap~`, `cos~`, tables from `#A`.
-5. **Decide the open questions in `docs/plan.md`:** pack name and folder, knob
-   names/ranges, patch picker, whether the patch can carry a small metadata
-   comment.
+1. **Run in op1emu (owner-supplied firmware/disk):** build op1emu outside this
+   repo, make a disk copy, copy `out/pdgo.pack` into `disk/user/pk/` manually,
+   run batch/live with an input script that selects `pdgo`, confirms page/list,
+   loads a dropped `.pd`, and captures audio/log. Do not claim unit audio.
+2. **Fix issues found in op1emu:** memory readiness timing, folder listing,
+   paint/layout, and frame-stall during load (consider staged load if needed).
+3. **Engine ask (level 9):** same runtime, six voices, per-voice state from
+   `voice_bytes`, note/velocity/gate from `Op1fVoiceBlock`.
+4. **More control first, then DSP:** `line~` ramps; `pack`, `metro`, `delay`,
+   `select`, `trigger`, `random`; then `bp~`/`biquad~`, delays, `abs~`, etc.
+5. **Decide open questions in `docs/plan.md`:** pack name/folder, knob names,
+   patch picker, metadata comment.
 
 ## Ground rules to keep
 
 - Never copy/install anything to a unit, push, publish, open a PR, or include
-  firmware, unit logs, unit pictures or personal identifiers in the repo.
+  firmware, unit logs, unit pictures or personal/unit identifiers in the repo.
 - Do not touch the sibling `open-field-repo` checkout (it has uncommitted owner
-  work, including a staged `tools/pack_build.py`). Use its tools and toolchain
-  read-only.
+  work). Use its tools and toolchain read-only.
 - `pdgo` is a local git repository (`master`), never pushed. `.devtools/`,
   `out/` and generated WAVs are ignored.
 - `runtime/` changes must keep `tools/check_rules.py` clean.
