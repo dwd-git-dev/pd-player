@@ -31,7 +31,7 @@ static void check(bool ok, const char* what) {
 
 // ---------------------------------------------------------------- the card (a dummy: pdgo.cpp only uses its address)
 
-extern "C" const Op1fCard op1f_card_pdgo = { 0x44524143u, 64u, 8u, 1u, "pdgo", 0, 0, 0, 0, 0, 0u, 0, 0u };
+extern "C" const Op1fCard op1f_card_pdgo = { 0x44524143u, 64u, 9u, 1u, "pdgo", 0, 0, 0, 0, 0, 0u, 0, 3u };
 
 // The pack's own functions, as the card names them (OP1F_NAMED is empty on the
 // host, so the C names are the symbols).
@@ -39,6 +39,7 @@ extern "C" void pdgo_frame(const Op1fFrame* now);
 extern "C" int pdgo_input(const Op1fInput* e);
 extern "C" void pdgo_shown(unsigned where, unsigned how);
 extern "C" void pdgo_process(const Op1fEffectBlock* now);
+extern "C" void pdgo_render(const Op1fVoiceBlock* now);
 
 // ---------------------------------------------------------------- the base's helpers, stubbed
 
@@ -53,7 +54,7 @@ static int n_files;
 static int list_err;                                    // non-zero: op1f_list answers it
 static bool mem_ready;
 
-static unsigned char memory_block[2475912] __attribute__((aligned(16)));
+static unsigned char memory_block[2758064] __attribute__((aligned(16)));
 
 static char logs[96][256];
 static int n_logs;
@@ -227,6 +228,36 @@ static const char KNOB_OSC[] = R"PD(#N canvas 0 0 300 200 10;
 #X connect 3 0 4 1;
 )PD";
 
+static const char EXTRA_KNOB[] = R"PD(#N canvas 0 0 300 200 10;
+#X obj 20 20 r k16;
+#X obj 20 50 sig~;
+#X obj 20 80 *~ 0.5;
+#X obj 20 110 dac~;
+#X connect 0 0 1 0;
+#X connect 1 0 2 0;
+#X connect 2 0 3 0;
+)PD";
+
+static const char CLICK16[] = R"PD(#N canvas 0 0 300 200 10;
+#X obj 20 20 r click16;
+#X obj 20 50 sig~;
+#X obj 20 80 *~ 0.5;
+#X obj 20 110 dac~;
+#X connect 0 0 1 0;
+#X connect 1 0 2 0;
+#X connect 2 0 3 0;
+)PD";
+
+static const char CLICK8[] = R"PD(#N canvas 0 0 300 200 10;
+#X obj 20 20 r click8;
+#X obj 20 50 sig~;
+#X obj 20 80 *~ 0.5;
+#X obj 20 110 dac~;
+#X connect 0 0 1 0;
+#X connect 1 0 2 0;
+#X connect 2 0 3 0;
+)PD";
+
 static const char ADC_PASS[] = R"PD(#N canvas 0 0 300 200 10;
 #X text 20 10 stereo adc~ passthrough at half level;
 #X obj 20 20 adc~;
@@ -259,6 +290,15 @@ struct Ref {
 
 static Ref ref1, ref2;
 
+static pd::Document engine_doc;
+static pd::PdWork engine_work;
+static pd::Program engine_prog;
+static int32_t engine_state[256];
+static int32_t engine_scratch[33280];
+static int32_t engine_left[128], engine_right[128];
+static int32_t engine_voice[33802] __attribute__((aligned(16)));
+static int32_t engine_out[256];
+
 static bool ref_make(Ref& r, const char* src) {
     pd::PdError err;
     pd::err_clear(&err);
@@ -277,6 +317,7 @@ static bool ref_make(Ref& r, const char* src) {
 static void ref_run(Ref& r, const int32_t* knob, const int32_t* in_l, const int32_t* in_r,
                     int32_t* out_l, int32_t* out_r) {
     pd::PdInputs in;
+    memset(&in, 0, sizeof in);
     for (int i = 0; i < 8; ++i) in.knob[i] = knob[i];
     in.pitch = 0; in.gate = 0; in.vel = 0; in.note = 0;
     in.adc_l = in_l;
@@ -305,21 +346,21 @@ static void frame_step(u32 disk) {
     pdgo_frame(&f);
 }
 
-static int key_event(u32 what, u32 key, bool mine, int turn) {
+static int key_event(u32 what, u32 key, bool mine, int turn, bool shift = false) {
     Op1fInput e;
     e.bytes = 40; e.what = what; e.key = key; e.turn = turn;
-    e.mode = 0; e.screen = 0; e.shift = 0; e.mine = mine ? 1u : 0u;
+    e.mode = 0; e.screen = 0; e.shift = shift ? 1u : 0u; e.mine = mine ? 1u : 0u;
     e.record = 0; e.thread = OP1F_KEY_THREAD;
     return pdgo_input(&e);
 }
 
 static void press_blue(int n) {
-    for (int i = 0; i < n; ++i) check(key_event(OP1F_DOWN, 61u, true, 0) == 1, "a blue press is taken while the page is up");
+    for (int i = 0; i < n; ++i) check(key_event(OP1F_DOWN, 6u, true, 0) == 1, "T1 advances the patch selection");
     frame_step(0u);
 }
 
 static void press_second() {
-    check(key_event(OP1F_DOWN, 62u, true, 0) == 1, "a second press is taken while the page is up");
+    check(key_event(OP1F_DOWN_SHIFT, 6u, true, 0, true) == 1, "Shift+T1 loads the selected patch");
     frame_step(0u);
 }
 
@@ -389,7 +430,7 @@ int main() {
     check(has_box(14, 39, 4, 18), "the selected row has its ochre bar");
     check(has_text("sine440.pd"), "the first row shows the first .pd file");
     check(has_text("adc_pass.pd"), "the fifth row shows the fifth .pd file");
-    check(has_text("blue press: next"), "the footer says how to pick and load");
+    check(has_text("T1 next"), "the footer says how to pick and load");
 
     // ---- 2: the audio matches the runtime on the same patch, block by block
     TestPlace place1;
@@ -403,14 +444,57 @@ int main() {
     ref_run(ref1, knob8, 0, 0, ref_l, ref_r);
     compare("sine440.pd block 1", pack_l, pack_r, ref_l, ref_r);
 
+    // ---- 2a: the same patch renders through the level-9 engine voice path
+    pd::PdError engine_err;
+    pd::err_clear(&engine_err);
+    check(pd::pd_parse(SINE440, (u32)strlen(SINE440), &engine_doc, &engine_err), "the engine reference parses sine440.pd");
+    check(pd::pd_build(&engine_doc, 1, &engine_work, &engine_prog, &engine_err), "the engine reference builds sine440.pd");
+    pd::pd_reset(&engine_prog, engine_state);
+    pd::PdInputs engine_in;
+    memset(&engine_in, 0, sizeof engine_in);
+    engine_in.pitch = 440 << 16;
+    engine_in.gate = 65536;
+    engine_in.vel = 65536;
+    engine_in.note = 69 << 16;
+    pd::pd_run(&engine_prog, engine_state, engine_scratch, &engine_in, engine_left, engine_right, 128u);
+
+    memset(engine_voice, 0, sizeof engine_voice);
+    for (int i = 0; i < 256; ++i) engine_out[i] = 123;
+    const int engine_values[8] = { 32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768 };
+    Op1fVoiceBlock voice;
+    memset(&voice, 0, sizeof voice);
+    voice.bytes = 52; voice.frames = 128; voice.rate = 88200;
+    voice.out = engine_out; voice.values = engine_values;
+    voice.step = 21426141u; voice.velocity = (int)0x7f000000u;
+    voice.events = OP1F_VOICE_FRESH | OP1F_VOICE_BEGINS;
+    voice.state = engine_voice;
+    pdgo_render(&voice);
+    bool engine_matches = true;
+    bool engine_nonzero = false;
+    for (int i = 0; i < 128; ++i) {
+        if (engine_out[i * 2] != engine_left[i] || engine_out[i * 2 + 1] != engine_right[i]) engine_matches = false;
+        if (engine_out[i * 2] != 0 || engine_out[i * 2 + 1] != 0) engine_nonzero = true;
+    }
+    check(engine_matches, "the engine writes interleaved stereo matching the runtime");
+    check(engine_nonzero, "the engine produces audio for sine440.pd");
+    voice.bytes = 51;
+    for (int i = 0; i < 256; ++i) engine_out[i] = 123;
+    pdgo_render(&voice);
+    bool short_block_silent = true;
+    for (int i = 0; i < 256; ++i) if (engine_out[i] != 0) short_block_silent = false;
+    check(short_block_silent, "a short engine block is silenced");
+
     // ---- 3: input mapping
-    check(key_event(OP1F_DOWN, 61u, false, 0) == 0, "a press is left alone while the page is not shown");
+    check(key_event(OP1F_DOWN, 61u, false, 0) == 0, "a knob press is left alone while the page is not shown");
     check(key_event(OP1F_TURN, 0u, true, 1024) == 0, "a knob turn is left to the unit");
     check(key_event(OP1F_DOWN, 8u, true, 0) == 0, "T3 is left to the unit");
-    check(key_event(OP1F_DOWN, 63u, true, 0) == 0, "the third knob's press is left to the unit");
+    check(key_event(OP1F_DOWN, 63u, true, 0) == 1, "a knob press is suppressed while the page is up");
     check(key_event(OP1F_DOWN, 54u, true, 0) == 1, "a knob click is taken while the page is up");
     check(key_event(OP1F_UP, 61u, false, 0) == 1, "an up is taken");
-    check(key_event(OP1F_DOWN, 61u, true, 0) == 1, "the blue press is taken");
+    check(key_event(OP1F_DOWN, 61u, true, 0) == 1, "a knob press is taken while the page is up");
+    check(key_event(OP1F_DOWN, 6u, true, 0) == 1, "T1 selects the next patch");
+    check(key_event(OP1F_DOWN, 0u, true, 0) == 0, "key 0 is left to the unit");
+    check(key_event(OP1F_TURN, 0u, true, 1024, true) == 0, "knob turns are left to the unit");
 
     // ---- 4: a failed load keeps the old patch playing, state and all
     clear_draw();
@@ -514,8 +598,8 @@ int main() {
     compare("UPPER.PD continues after the read errors", pack_l, pack_r, ref_l, ref_r);
 
     // ---- 10: both presses in one frame: advance, then load the new selection
-    check(key_event(OP1F_DOWN, 61u, true, 0) == 1, "blue down for the same frame");
-    check(key_event(OP1F_DOWN, 62u, true, 0) == 1, "second down for the same frame");
+    check(key_event(OP1F_DOWN, 6u, true, 0) == 1, "T1 down for the same frame");
+    check(key_event(OP1F_DOWN_SHIFT, 6u, true, 0, true) == 1, "Shift+T1 down for the same frame");
     clear_draw();
     frame_step(0u);                                       // wraps to 0, then loads sine440.pd
     check(has_log("loaded sine440.pd", 3), "the advance comes before the load");
@@ -526,6 +610,59 @@ int main() {
     process_block(&place1, knob8, pack_l, pack_r, 0u, 1u);
     ref_run(ref1, knob8, 0, 0, ref_l, ref_r);
     compare("sine440.pd after a same-frame pick and load", pack_l, pack_r, ref_l, ref_r);
+
+    // ---- 10a: only the eight SDK controls and their clicks reach engine patches
+    setup_folder();
+    add_file("extra_knob.pd", EXTRA_KNOB);
+    add_file("click8.pd", CLICK8);
+    add_file("click16.pd", CLICK16);
+    page_up = false;
+    pdgo_shown(0u, 0u);
+    frame_step(1u);
+    page_up = true;
+    pdgo_shown(5u, (unsigned)OP1F_SHOWN_UP);
+    frame_step(0u);
+
+    press_blue(8);                                       // extra_knob.pd
+    press_second();
+    memset(engine_voice, 0, sizeof engine_voice);
+    voice.bytes = 52; voice.frames = 128; voice.rate = 88200;
+    voice.out = engine_out; voice.values = engine_values;
+    voice.step = 21426141u; voice.velocity = (int)0x7f000000u;
+    voice.events = OP1F_VOICE_FRESH | OP1F_VOICE_BEGINS;
+    voice.state = engine_voice;
+    pdgo_render(&voice);
+    check(engine_out[0] == 0, "an unmapped k16 receiver is zero");
+    check(key_event(OP1F_DOWN, 0u, true, 0) == 0, "key 0 does not activate a control bank");
+    check(key_event(OP1F_TURN, 3u, true, 1024, true) == 0, "Shift+knob turns are left to the unit");
+
+    press_blue(1);                                       // click8.pd
+    press_second();
+    memset(engine_voice, 0, sizeof engine_voice);
+    voice.events = OP1F_VOICE_FRESH | OP1F_VOICE_BEGINS;
+    pdgo_render(&voice);
+    check(engine_out[0] == 0, "click8 is silent before a knob click");
+    check(key_event(OP1F_DOWN_SHIFT, 57u, true, 0, true) == 1, "Shift+red click is taken");
+    voice.events = 0;
+    pdgo_render(&voice);
+    check(engine_out[0] == 1073741824, "Shift+red click maps to click8");
+    pdgo_render(&voice);
+    check(engine_out[0] == 0, "click8 pulse is consumed after one block");
+
+    press_blue(1);                                       // click16.pd
+    press_second();
+    memset(engine_voice, 0, sizeof engine_voice);
+    voice.events = OP1F_VOICE_FRESH | OP1F_VOICE_BEGINS;
+    pdgo_render(&voice);
+    check(engine_out[0] == 0, "click16 remains zero before a click");
+    check(key_event(OP1F_DOWN_SHIFT, 57u, true, 0, true) == 1, "Shift+red click remains available");
+    voice.events = 0;
+    pdgo_render(&voice);
+    check(engine_out[0] == 0, "Shift+red click does not trigger click16");
+
+    press_blue(1);                                       // sine440.pd
+    press_second();
+    check(ref_make(ref1, SINE440), "the runtime reference resets after restoring sine440.pd");
 
     // ---- 11: disk mode closes, the folder is read again; the loaded file stays
     n_files = 0;

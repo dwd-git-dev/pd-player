@@ -1,9 +1,9 @@
 # open-field facts pdgo depends on
 
-Source: `C:\temp\test\open-field-repo\docs\` (`packages.md` -> `packs.md`, `base.md`,
-`level-6.md`, `level-8.md`, `level-9.md`, `level-10.md`) and
-`module/build_r6e_card.h`. Where a page and the header disagree, the header is right.
-Re-read them before writing pack code; this page is a summary, not the contract.
+Source: the `open-field` repository's package/base/level documentation and
+`module/build_r6e_card.h` for OS 1.7.3. See [NOTICE.md](../NOTICE.md) for SDK
+attribution and license context. Where a page and the header disagree, the
+header is authoritative. This page is a summary, not the SDK contract.
 
 ## Code rules (the whole pack, not only the audio thread)
 
@@ -115,15 +115,16 @@ everything else is handed over through `reset` on the display thread or events.
   `open-field-repos/shiibe/open-field-packs/build.sh` (needs `open-field` and the
   Blackfin toolchain beside it; the toolchain here is at
   `open-field-repo/open-xy/local/toolchain/bin/bfin-elf-g++.exe`).
-- Pack builds on the computer prove nothing about a unit. Cycle numbers in open-field's
-  docs come from owners' units: `fold` 22,235 max a render (128 frames), `pluck` 29,415,
-  `crush` 17,427 a call (64 frames), `ping` 25,299.
+- Pack builds on a computer do not establish device performance. The upstream
+  docs report these reference measurements: `fold` 22,235 max cycles/render
+  (128 frames), `pluck` 29,415, `crush` 17,427 cycles/call (64 frames), and
+  `ping` 25,299. These are not PDGO measurements.
 
-## On this machine
+## Build environment
 
-- C++ host compiler: Zig's `zig c++` from `.devtools/ziglang/` (gitignored;
-  installed there with `uv pip install --target .devtools/ziglang ziglang`;
-  `g++`/`cl` are not installed and clang has no linker libs), run as
-  `.devtools/ziglang/ziglang/zig.exe c++ -std=c++17`.
-- Python 3.13: installed outside `PATH`; call it by its own path.
-- Never put `.devtools/`, `out/`, firmware, unit logs or identifiers in the repository.
+- Host checks require a C++17 compiler and Python 3. The Blackfin pack build
+  also requires the open-field SDK and its toolchain; see `docs/status.md` for
+  command templates.
+- Keep generated outputs and local tool installations out of version control.
+- Do not add firmware files, device logs, device images, or identifying device
+  data to the repository.

@@ -1,19 +1,17 @@
 // pdgo: plays raw Pure Data ".pd" files dropped into its folder, as an effect
-// in the unit's own lists of effects (OS 1.7.3, base level 8). No converter:
+// and a synth engine in the unit's own lists (OS 1.7.3, base level 9). No converter:
 // the unit reads, parses, builds and runs the patch itself.
+// Pack structure and fixed-point arithmetic draw from sf2go; see ../NOTICE.md.
 //
-// What the owner meets:
-//   `pdgo` in the unit's lists of effects (a sound's with shift and T3, the
-//   master's on the mixer), among the unit's own effects by name. It stands on
+// Pack behavior:
+//   `pdgo` in the unit's synth-engine list (shift and T1) and effect lists
+//   (shift and T3), among the unit's own by name. The effect stands on
 //   `punch`: a sound saved with it keeps punch's name and four knobs, switched
 //   off, and plays dry on a unit without the pack.
 //   The folder `pdgo` (user/pf/pdgo on the unit's disk, shown in disk mode) is
-//   where .pd files are copied. T3 shows its page: the .pd files found in the
-//   folder, the selected one highlighted. Blue knob press picks the next .pd
-//   file; second knob press loads the selected one (parse, build, then swap
-//   in for the next audio block). Blue, ochre, grey and red knobs are the
-//   patch's r k1 .. r k4 values: 0 to 65535 in Q16.16 (32768 = 0.5 each at
-//   start; k5..k8 read 0, pitch/gate/vel/note read 0).
+//   where .pd files are copied. T3 shows its page: T1 picks the next file;
+//   Shift+T1 loads it. The eight engine parameters supply k1..k8. Knob clicks
+//   pulse click1..click4; Shift+knob clicks pulse click5..click8.
 //   If nothing is loaded yet, the first .pd file found is loaded at start.
 //   A failed load keeps the previous patch playing and shows its error on the
 //   page in red for two lines (38 characters a line at scale 2).
@@ -23,7 +21,7 @@
 //   the builder's PdWork, the text buffer, two Program slots (each with its
 //   own scratch buffer and generation word), the found names and one error
 //   buffer. The frame function lists the folder when the memory arrives and
-//   when disk mode closes, handles blue/second presses, and loads a file:
+//   when disk mode closes, handles T1 presses, and loads a file:
 //   op1f_read into text, pd_parse, pd_build into the inactive slot, then flips
 //   the active slot. The audio thread only reads the active slot and runs the
 //   built Program block by block with pd_run, in place on the left and right
@@ -41,25 +39,29 @@
 #include "../runtime/pd_parse.h"
 #include "../runtime/pd_build.h"
 #include "../runtime/pd_run.h"
+#include "../runtime/pd_tables.h"
 
 typedef unsigned int u32;
 typedef int s32;
 
 enum {
-    ASK_EFFECT = 0, ASK_MEM = 1,
+    ASK_EFFECT = 0, ASK_MEM = 1, ASK_ENGINE = 2,
     FOLDER = 0,
-    BLOCK_LEVEL_8 = 44, FRAME_LEVEL_4 = 40, INPUT_LEVEL_2 = 36,
+    BLOCK_LEVEL_8 = 44, BLOCK_LEVEL_9 = 52, FRAME_LEVEL_4 = 40, INPUT_LEVEL_2 = 36,
     EFFECT_FRAMES = 64,
+    ENGINE_FRAMES = 128,
     STATE_WORDS = 256,
     STATE_BYTES = 4 + STATE_WORDS * 4,
     NAMES_MOST = 64,
     NAME_ROOM = OP1F_FILE_NAME,
     TEXT_ROOM = pd::PD_MAX_CHARS,
     SCRATCH_WORDS = (pd::PD_MAX_BUFS + 2) * EFFECT_FRAMES + pd::PD_MAX_VALS,
-    MEM_BYTES = 2475912,
+    ENGINE_SCRATCH_WORDS = (pd::PD_MAX_BUFS + 2) * ENGINE_FRAMES + pd::PD_MAX_VALS,
+    ENGINE_VOICE_BYTES = 135208,
+    MEM_BYTES = 2758064,
     WAIT_SHOWN_FRAMES = 120,
     SAY_MOST = 16,
-    PRESS0 = 61, CLICK0 = 54, KNOBS = 4, KNOB_BLUE = 0, KNOB_SECOND = 1,
+    PRESS0 = 61, CLICK0 = 54, KNOBS = 4, KEY_T1 = 6,
     ROWS = 5,
     ROW_FIRST_Y = 42, ROW_STEP = 20, ROW_SCALE = 2,
     ROW_X = 22, ROW_BOX_X = 14, ROW_BOX_Y_OFF = 3, ROW_BOX_W = 452, ROW_BOX_H = 18,
@@ -72,6 +74,7 @@ enum {
 };
 
 static_assert(SCRATCH_WORDS * 4 == 67072, "scratch holds 258 buffers and 256 control values at 64 frames");
+static_assert(ENGINE_SCRATCH_WORDS * 4 == 133120, "scratch holds 258 buffers and 256 control values at 128 frames");
 static_assert(pd::PD_MAX_OBJS * 2 <= STATE_WORDS, "256 state words cover the most objects and their state");
 static_assert(sizeof(pd::Program) == 7952, "the runtime's Program layout the recipe's memory was counted for");
 
@@ -87,7 +90,10 @@ static_assert(sizeof(pd::Program) == 7952, "the runtime's Program layout the rec
 struct PdgoSlot {
     pd::Program prog;
     int32_t scratch[SCRATCH_WORDS];
+    pd::Program engine_prog;
+    int32_t engine_scratch[ENGINE_SCRATCH_WORDS];
     volatile u32 gen;
+    volatile u32 engine_ready;
 };
 
 struct PdgoMem {
@@ -99,6 +105,17 @@ struct PdgoMem {
     pd::PdError err;
 };
 static_assert(sizeof(PdgoMem) == MEM_BYTES, "the recipe's memory ask matches this layout");
+
+struct PdgoVoice {
+    u32 gen;
+    u32 gate;
+    int32_t words[STATE_WORDS];
+    int32_t scratch[ENGINE_SCRATCH_WORDS];
+    int32_t left[ENGINE_FRAMES];
+    int32_t right[ENGINE_FRAMES];
+    u32 click_seen[8];
+};
+static_assert(sizeof(PdgoVoice) == ENGINE_VOICE_BYTES, "the engine's per-voice memory matches its ask");
 
 // One place's effect state: the generation it was last reset for and 256
 // state words (the runtime's most: 128 objects, two words each).
@@ -114,12 +131,14 @@ extern "C" const Op1fCard op1f_card_pdgo OP1F_NAMED("op1f_card_pdgo");
 // ---------------------------------------------------------------- shared words
 
 // Written by the input function, read by the frame function.
-static volatile u32 pick_ticks;                         // blue presses: select the next .pd file
-static volatile u32 load_ticks;                         // second presses: load the selected file
+static volatile u32 pick_ticks;                         // T1 presses: select the next .pd file
+static volatile u32 load_ticks;                         // Shift+T1 presses: load the selected file
+static volatile u32 click_ticks[8];
 // Written by `shown`, read by the frame function.
 static volatile u32 shown_where, shown_how;
 // Written by the frame function, read by the audio thread: 0 none, 1 slot 0, 2 slot 1.
 static volatile u32 g_active;
+static PdgoMem* volatile g_mem;
 
 static const char LOG_FILE[] = "op1f/pdgo.cpp";
 
@@ -140,6 +159,7 @@ static struct {
     u32 sel;                                             // selected entry
     u32 has_active;                                      // a program is loaded and active
     u32 active_slot;                                     // 0 or 1
+    u32 engine_unavailable;                              // the loaded patch did not build in engine mode
     u32 gen;                                             // the last generation handed out
     u32 seen_pick, seen_load;                            // ticks consumed
     u32 was_disk, disk;                                  // the disk mode was open last frame / is open now
@@ -207,14 +227,21 @@ static void paint_centred(void* canvas, int middle, int y, const char* text, u32
 extern "C" int pdgo_input(const Op1fInput* e) OP1F_NAMED("pdgo_input");
 extern "C" int pdgo_input(const Op1fInput* e) {
     if (e->bytes < (u32)INPUT_LEVEL_2) return 0;
-    if (e->what == (u32)OP1F_UP) return 1;              // the up of a key whose down this pack took
-    if (!e->mine) return 0;                              // the rest only while our page is shown
+    if (e->what == (u32)OP1F_UP) return 1;             // the up of a key whose down this pack took
+    if (!e->mine) return 0;                            // only while our page is shown
     if (e->what == (u32)OP1F_DOWN || e->what == (u32)OP1F_DOWN_SHIFT) {
-        if (e->key == (u32)(PRESS0 + KNOB_BLUE)) { ++pick_ticks; return 1; }
-        if (e->key == (u32)(PRESS0 + KNOB_SECOND)) { ++load_ticks; return 1; }
-        // The click that follows a knob pressed and let go without a turn is a
-        // key down of its own (54 to 57): taken so the unit does not act on it.
-        if (e->key >= (u32)CLICK0 && e->key < (u32)(CLICK0 + KNOBS)) return 1;
+        if (e->key == (u32)KEY_T1) {
+            if (e->what == (u32)OP1F_DOWN_SHIFT || e->shift) ++load_ticks;
+            else ++pick_ticks;
+            return 1;
+        }
+        if (e->key >= (u32)PRESS0 && e->key < (u32)(PRESS0 + KNOBS)) return 1;
+        if (e->key >= (u32)CLICK0 && e->key < (u32)(CLICK0 + KNOBS)) {
+            u32 knob = e->key - (u32)CLICK0;
+            u32 bank = e->shift ? 4u : 0u;
+            ++click_ticks[bank + knob];
+            return 1;
+        }
         return 0;
     }
     return 0;
@@ -272,15 +299,113 @@ extern "C" void pdgo_process(const Op1fEffectBlock* now) {
 
     pd::PdInputs in;
     const int* v = now->values;
-    in.knob[0] = clamp_q16(v[0]);                        // k1: the blue knob
-    in.knob[1] = clamp_q16(v[1]);                        // k2: the second knob
-    in.knob[2] = clamp_q16(v[2]);                        // k3: the third knob
-    in.knob[3] = clamp_q16(v[3]);                        // k4: the red knob
-    in.knob[4] = 0; in.knob[5] = 0; in.knob[6] = 0; in.knob[7] = 0;
+    for (u32 i = 0; i < 4u; ++i) in.knob[i] = clamp_q16(v[i]);
+    for (u32 i = 4; i < 16u; ++i) in.knob[i] = 0;
+    for (u32 i = 0; i < 16u; ++i) in.click[i] = 0;
     in.pitch = 0; in.gate = 0; in.vel = 0; in.note = 0;
     in.adc_l = (const int32_t*)now->left;
     in.adc_r = (const int32_t*)now->right;
     pd::pd_run(p, ps->words, s->scratch, &in, (int32_t*)now->left, (int32_t*)now->right, frames);
+}
+
+static void engine_silence(const Op1fVoiceBlock* now) {
+    if (now == 0 || now->out == 0) return;
+    u32 samples = now->frames * 2u;
+    for (u32 i = 0; i < samples; ++i) now->out[i] = 0;
+}
+
+static pd::q16 step_to_pitch(u32 step) {
+    u32 whole = step >> 16;
+    u32 fraction = step & 0xffffu;
+    if (whole >= 24347u) return 0x7fffffff;
+    u32 hz = whole * 88200u + fraction + ((fraction * 22664u) >> 16);
+    return (pd::q16)hz;
+}
+
+static pd::q16 pitch_to_note(pd::q16 pitch) {
+    if (pitch <= pd::PD_MTOF[0]) return 0;
+    if (pitch >= pd::PD_MTOF[127]) return 127 << 16;
+    u32 low = 0, high = 127;
+    while (high - low > 1u) {
+        u32 mid = (low + high) >> 1;
+        if (pitch >= pd::PD_MTOF[mid]) low = mid;
+        else high = mid;
+    }
+    u32 lo_hz = (u32)pd::PD_MTOF[low];
+    u32 span = (u32)(pd::PD_MTOF[high] - pd::PD_MTOF[low]);
+    u32 rem = (u32)pitch - lo_hz;
+    u32 fraction = 0;
+    for (u32 bit = 0; bit < 16u; ++bit) {
+        fraction <<= 1;
+        if (rem >= span - rem) {
+            rem -= span - rem;
+            fraction |= 1u;
+        } else {
+            rem <<= 1;
+        }
+    }
+    return (pd::q16)((low << 16) | fraction);
+}
+
+// Called once per block for each sounding voice. This path uses no base
+// helpers; the display thread publishes the memory pointer and active slot.
+extern "C" void pdgo_render(const Op1fVoiceBlock* now) OP1F_NAMED("pdgo_render");
+extern "C" void pdgo_render(const Op1fVoiceBlock* now) {
+    if (now == 0 || now->bytes < (u32)BLOCK_LEVEL_9 || now->out == 0 ||
+        now->state == 0 || now->values == 0 || now->frames > (u32)ENGINE_FRAMES) {
+        engine_silence(now);
+        return;
+    }
+    PdgoMem* m = g_mem;
+    u32 a = g_active;
+    PDGO_BARRIER();
+    if (m == 0 || a == 0u || a > 2u) {
+        engine_silence(now);
+        return;
+    }
+    PdgoSlot* s = &m->slot[a - 1u];
+    const pd::Program* p = &s->engine_prog;
+    if (!s->engine_ready || !p->ok || !p->is_engine) {
+        engine_silence(now);
+        return;
+    }
+
+    PdgoVoice* v = (PdgoVoice*)now->state;
+    u32 gen = s->gen;
+    if (v->gen != gen || (now->events & (u32)OP1F_VOICE_FRESH)) {
+        pd::pd_reset(p, v->words);
+        v->gen = gen;
+        v->gate = 0;
+        for (u32 i = 0; i < 8u; ++i) v->click_seen[i] = click_ticks[i];
+    }
+
+    u32 begins = now->events & (u32)OP1F_VOICE_BEGINS;
+    u32 ends = now->events & (u32)OP1F_VOICE_ENDS;
+    u32 gate = v->gate;
+    if (begins) gate = 1u;
+    else if (ends) gate = 0u;
+
+    pd::PdInputs in;
+    for (u32 i = 0; i < 8u; ++i) {
+        in.knob[i] = clamp_q16(now->values[i]);
+        in.knob[i + 8u] = 0;
+        u32 tick = click_ticks[i];
+        in.click[i] = tick != v->click_seen[i] ? 65536 : 0;
+        v->click_seen[i] = tick;
+    }
+    for (u32 i = 8u; i < 16u; ++i) in.click[i] = 0;
+    in.pitch = step_to_pitch(now->step);
+    in.note = pitch_to_note(in.pitch);
+    in.gate = gate ? 65536 : 0;
+    in.vel = (pd::q16)(((u32)now->velocity >> 24) * 516u);
+    in.adc_l = 0;
+    in.adc_r = 0;
+    pd::pd_run(p, v->words, v->scratch, &in, v->left, v->right, now->frames);
+    for (u32 i = 0; i < now->frames; ++i) {
+        now->out[i * 2u] = v->left[i];
+        now->out[i * 2u + 1u] = v->right[i];
+    }
+    v->gate = (begins && ends) ? 0u : gate;
 }
 
 // ---------------------------------------------------------------- loading, display thread
@@ -338,6 +463,8 @@ static void read_names(PdgoMem* m) {
         op1f_log(2, LOG_FILE, __LINE__, "pdgo: the folder cannot be listed (%d)", got);
         return;
     }
+    g_mem = m;
+    PDGO_BARRIER();
     const u32 room = (u32)sizeof(m->names);
     u32 at = 0, w = 0, kept = 0, found = 0;
     for (int i = 0; i < got; ++i) {
@@ -399,6 +526,20 @@ static void load_file(PdgoMem* m, u32 idx) {
         return;
     }
 
+    m->slot[next].engine_ready = 0;
+    pd::err_clear(&m->err);
+    if (pd::pd_build(&m->doc, 1, &m->work, &m->slot[next].engine_prog, &m->err)) {
+        const pd::Program* engine = &m->slot[next].engine_prog;
+        if (pd::pd_scratch_bytes(engine) <= (u32)sizeof(m->slot[next].engine_scratch) &&
+            (u32)engine->n_state_words <= (u32)STATE_WORDS) {
+            m->slot[next].engine_ready = 1;
+        } else {
+            op1f_log(2, LOG_FILE, __LINE__, "pdgo: %s: engine patch exceeds its working memory limits", name);
+        }
+    } else {
+        op1f_log(2, LOG_FILE, __LINE__, "pdgo: %s: engine unavailable: %s", name, m->err.text);
+    }
+
     u32 g = ui.gen + 1u;
     if (g == 0u) g = 1u;
     ui.gen = g;
@@ -407,6 +548,7 @@ static void load_file(PdgoMem* m, u32 idx) {
     g_active = next + 1u;                                // the swap for the next audio block
     ui.active_slot = next;
     ui.has_active = 1;
+    ui.engine_unavailable = m->slot[next].engine_ready ? 0u : 1u;
     copy_str(ui.loaded, (u32)sizeof(ui.loaded), name);
     ui.has_error = 0;
     ui.error[0] = 0;
@@ -488,6 +630,8 @@ static void paint(void* canvas, const PdgoMem* m, u32 how) {
             if (more && k == (u32)ERROR_CHARS) eb[k - 1u] = '>';
             op1f_paint_text(canvas, STATUS_X, row == 0u ? ERROR_Y1 : ERROR_Y2, eb, RED, ERROR_SCALE);
         }
+    } else if (m != 0 && ui.engine_unavailable) {
+        op1f_paint_text(canvas, STATUS_X, LOADED_Y, "engine unavailable; see log", RED, 1);
     } else if (m != 0) {
         if (ui.has_active) {
             u32 at = 0;
@@ -507,7 +651,7 @@ static void paint(void* canvas, const PdgoMem* m, u32 how) {
     if (m == 0) hint = "pdgo needs its working memory";
     else if (ui.list_code < 0) hint = "the pdgo folder cannot be read";
     else if (ui.count == 0u) hint = "copy .pd files into the pdgo folder";
-    else hint = "blue press: next   second press: load";
+    else hint = "T1 next | Shift+T1 load";
     paint_centred(canvas, MIDDLE, FOOTER_Y, hint, GREY, 1);
 }
 
@@ -522,6 +666,8 @@ extern "C" void pdgo_frame(const Op1fFrame* now) {
     ui.disk = now->disk ? 1u : 0u;
     PdgoMem* m = (PdgoMem*)op1f_memory(&op1f_card_pdgo, (unsigned)ASK_MEM);
     if (m == 0) {
+        g_mem = 0;
+        PDGO_BARRIER();
         if (ui.mem_wait < 0xffffffffu) ++ui.mem_wait;
         if (!ui.mem_said && ui.mem_wait >= (u32)WAIT_SHOWN_FRAMES) {
             ui.mem_said = 1;

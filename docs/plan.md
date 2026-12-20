@@ -1,13 +1,14 @@
 # pdgo plan (path C: raw `.pd` on the unit)
 
-Status: draft, chosen direction. Nothing built for the unit yet.
+Status: prototype implemented. Host tests and Blackfin pack checks pass; a
+single tone plays in op1emu. The curated multi-object patches still exceed the
+engine cycle budget, so this is not yet a performance-complete release.
 
 ## What the product is
 
-One pack (`pdgo.pack`) is installed on the unit once. The owner copies `.pd`
-files into the pack's folder (the disk mode shows it). A page in the pack lists
-them. Picking one loads it on the unit and plays it. No computer converter, no
-rebuild, no blob format.
+One pack (`pdgo.pack`) is installed once. `.pd` files are copied into its
+folder, which is listed in disk mode. The pack page lists the files and loads a
+selected patch. No computer converter, rebuild, or blob format is required.
 
 The same pack offers the player as:
 
@@ -41,8 +42,8 @@ C is realistic because:
 - `runtime/` is portable integer C++: no float, no `malloc`, no variable
   division, no 64-bit multiply. The same files build for the host (now) and for
   the Blackfin (later).
-- The loader can sum each object's worst-case cost and state size at load and
-  refuse a patch over the declared budget, with the reason on the page.
+- A future cost estimator could sum each object's worst-case cost and state
+  size at load and refuse patches over budget, with the reason on the page.
 
 ## The pieces
 
@@ -71,9 +72,9 @@ C is realistic because:
 4. **Runner** (`runtime/pd_run.*`): evaluates value nodes once a block, runs the
    scheduled handlers, writes output. `pd_build` / `pd_run` /
    `pd_program_bytes` / `pd_instance_bytes` are the whole interface.
-5. **Unit glue** (not written yet): pack recipe and card, memory asks, page,
-   file listing and chunked reading (`op1f_list`, `op1f_read`, `op1f_read_part`),
-   switching patches on the frame thread, per-block input values.
+5. **Pack glue** (`pack/pdgo.cpp`): recipe and card, memory asks, page, file
+   listing and reading (`op1f_list`, `op1f_read`), frame-thread patch switching,
+   and per-block input values.
 
 ## Fixed-point format
 
@@ -93,20 +94,20 @@ C is realistic because:
 
 ## Phases
 
-**0. Foundations (done in this draft, host only)**
+**0. Foundations (implemented)**
 Fixed point, tables, parser, builder, Tier 0 objects, runner, host harness,
 tests. Exit: patches render on the computer and tests pass.
 
-**1. Effect pack, first unit build**
+**1. Effect pack**
 Recipe (`kind: effect`, level 8), memory ask, page that lists `.pd` files in the
-pack folder, `op1f_read` of the chosen file, parse + build on the frame thread
-in chunks, run from `process`, errors shown on the page. Exit: owner installs
-and hears a dropped patch through a synth.
+pack folder, `op1f_read` of the chosen file, parse + build on the frame thread,
+run from `process`, errors shown on the page. Implemented; host glue tests pass.
 
-**2. Engine host**
+**2. Engine host (prototype)**
 Same runtime behind a level 9 `engine` ask: per-voice state from
 `voice_bytes`, note/velocity/gate from `Op1fVoiceBlock`, six voices. Exit:
-owner plays a dropped synth patch from the keys.
+single-tone playback in op1emu. Multi-object patches still exceed the declared
+40,000-cycle-per-voice budget and may switch the engine off.
 
 **3. Library growth**
 Tier 1: `delwrite~`, `delread~`, `vd~`, `bp~`/`biquad~` (fixed-point coefficient
@@ -117,7 +118,8 @@ tables from `#A` data. Then control objects (`metro`, `delay`, `select`,
 interpreter. Then `expr~` subset, disk samples, MIDI.
 
 **4. Polish**
-Patch browser, saved selection, knob labels, presets, community notes.
+Patch browser, saved selection, help/labels for the eight engine controls,
+presets, and community notes.
 
 ## Known limitations to state plainly
 
@@ -135,7 +137,7 @@ Patch browser, saved selection, knob labels, presets, community notes.
 ## Open questions
 
 - Pack name and folder (`pdgo`), and whether effect and engine are one pack.
-- Knob naming and ranges: `k1`...`k8` raw Q16.16, or a sidecar `.pdgo` metadata
-  line in the patch (comments at the top) giving names and ranges.
+- Add help/labels for the eight current controls (`k1`...`k8`). More than eight
+  engine parameters would require a different SDK interface.
 - How to choose a patch on the page (knob list, list page, remembered choice).
 - Cycle cost table per object: measured where on a unit, estimated before.

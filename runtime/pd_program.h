@@ -19,6 +19,7 @@ enum : uint16_t {
 enum ValKind : uint8_t {
     V_CONST = 1,   // k
     V_KNOB,        // inputs.knob[k]
+    V_CLICK,       // inputs.click[k], one-block Q16.16 pulse
     V_PITCH,       // inputs.pitch (Hz)
     V_GATE,        // inputs.gate
     V_VEL,         // inputs.vel

@@ -59,7 +59,8 @@ void pd_run(const Program* p, void* state, void* scratch, const PdInputs* in,
         int32_t r = 0;
         switch (vv.kind) {
         case V_CONST: r = vv.k; break;
-        case V_KNOB:  r = in->knob[vv.k & 7]; break;
+        case V_KNOB:  r = in->knob[vv.k & 15]; break;
+        case V_CLICK: r = in->click[vv.k & 15]; break;
         case V_PITCH: r = in->pitch; break;
         case V_GATE:  r = in->gate; break;
         case V_VEL:   r = in->vel; break;
@@ -92,10 +93,7 @@ void pd_run(const Program* p, void* state, void* scratch, const PdInputs* in,
             uint32_t step = (uint32_t)mul_shift<31>(freq, rc->step_c) << 1;
             uint32_t ph = (uint32_t)os[0];
             for (int32_t n = 0; n < nf; ++n) {
-                uint32_t i = ph >> 22;
-                int32_t frac = (int32_t)((ph >> 6) & 0xffffu);
-                int32_t a = PD_SINE[i], b = PD_SINE[i + 1];
-                y0[n] = sat_add(a, mul16(b - a, frac));
+                y0[n] = PD_SINE[ph >> 20];
                 ph += step;
             }
             os[0] = (aic)ph;
@@ -136,7 +134,13 @@ void pd_run(const Program* p, void* state, void* scratch, const PdInputs* in,
                     y0[n] = mul28(x0 ? x0[n] : 0, x1 ? x1[n] : 0);
             } else {
                 q16 g = o.ctl[1] != PD_NO_VAL ? vals[o.ctl[1]] : o.p[0];
-                for (int32_t n = 0; n < nf; ++n) y0[n] = mul16(x0 ? x0[n] : 0, g);
+                if (g == 0) {
+                    for (int32_t n = 0; n < nf; ++n) y0[n] = 0;
+                } else if (g == 65536) {
+                    for (int32_t n = 0; n < nf; ++n) y0[n] = x0 ? x0[n] : 0;
+                } else {
+                    for (int32_t n = 0; n < nf; ++n) y0[n] = mul16(x0 ? x0[n] : 0, g);
+                }
             }
             break;
         }

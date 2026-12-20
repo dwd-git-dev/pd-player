@@ -1,14 +1,44 @@
-# Third-party references
+# Third-party notices
 
-pdgo contains no third-party source code. These projects were read or used as references:
+PD Player (`pdgo`) pack structure and fixed-point arithmetic were built using the `sf2go`
+pack as a starting point. The `sf2go` implementation is from
+[`shiibe/open-field-packs`](https://github.com/shiibe/open-field-packs), copyright
+(c) 2026 shiibe, and is licensed under the MIT License. Adapted portions remain
+under that license. The required notice is reproduced here:
 
-- **Pure Data** (Miller Puckette and others, BSD-style licence) — the `.pd` text
-  file format and the behaviour of the objects named in `docs/pd-subset.md`. The
-  object handlers here are written from the DSP maths, not copied from Pd.
-- **WebPd** (sebpiq, LGPL-3.0) — read for its approach to compiling a Pd graph;
-  no code or generated output is used.
-- **open-field** (LaP0573, MIT) — pack API, headers, docs. Not included here.
-- **sf2go** (shiibe, MIT, in `shiibe/open-field-packs`) — the pack skeleton and
-  the 16-bit partial-product multiply pattern (`sg_mulhi`).
-- **Zig** (MIT) — only the `ziglang` Python package in `.devtools/` for host
-  compilation; not part of the repository or of any pack.
+> MIT License
+>
+> Copyright (c) 2026 shiibe
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
+
+Other projects were consulted as references; no source code or generated output
+from them is included:
+
+- **Pure Data** (Miller Puckette and contributors; Standard Improved BSD
+  License): `.pd` text format and object behavior. The supported handlers are
+  implemented from their DSP behavior. The Pure Data license text is reproduced
+  in `LICENSE` (third-party notices, reference only; no Pure Data source code
+  copied).
+- **WebPd** (sebpiq; LGPL-3.0): graph-compilation approach only.
+- **open-field** ([LaP0573/open-field](https://github.com/LaP0573/open-field);
+  MIT): pack API, headers, and documentation. The SDK is an external build-time
+  dependency and is not included here.
+- **Zig** (MIT): the `ziglang` Python package may be used for host compilation;
+  it is a local development dependency and is not included here.

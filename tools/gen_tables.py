@@ -10,8 +10,9 @@ def arr(name, typ, vals, per_line=8):
     out.append("};")
     return "\n".join(out)
 
-sine = [int(round(math.sin(2 * math.pi * i / 1024) * (1 << 28))) for i in range(1025)]
-sine[1024] = sine[0]
+SINE_SIZE = 4096
+sine = [int(round(math.sin(2 * math.pi * i / SINE_SIZE) * (1 << 28))) for i in range(SINE_SIZE + 1)]
+sine[SINE_SIZE] = sine[0]
 mtof = [int(round(440.0 * 2 ** ((n - 69) / 12.0) * 65536)) for n in range(128)]
 # x = 2*pi*fc/fs in Q16.16, clamped to [0,4]. index = x >> 10, frac = x & 1023.
 oneminusexp = [int(round((1.0 - math.exp(-4.0 * i / 256.0)) * 65536)) for i in range(257)]

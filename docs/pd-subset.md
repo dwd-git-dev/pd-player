@@ -72,7 +72,11 @@ control boxes) are evaluated; an unconnected control box is ignored.
 
 | Box | Meaning |
 | --- | --- |
-| `r k1` ... `r k8` | Knob 1..8 value. |
+| `r k1` ... `r k8` | The engine's eight SDK parameter values. |
+| `r k9` ... `r k16` | Recognized by the runtime; zero in the PDGO device pack. |
+| `r click1` ... `r click4` | Engine mode: one-block pulse for the four knob clicks. |
+| `r click5` ... `r click8` | Engine mode: one-block pulse for Shift+knob clicks. |
+| `r click9` ... `r click16` | Recognized by the runtime; zero in the PDGO device pack. |
 | `r pitch` | Note pitch in Hz. |
 | `r gate` | Gate, 0 or 1. |
 | `r vel` | Velocity, 0..1. |
@@ -82,6 +86,13 @@ control boxes) are evaluated; an unconnected control box is ignored.
 | `+ - * [/]` | Arithmetic. Left operand from inlet 0 (default 0). Right operand from the argument when inlet 1 is unconnected, otherwise from inlet 1. For `/` the right operand must be a constant argument (not zero); division is folded into a Q16.16 reciprocal at load. |
 | `#X msg x y N` | Message box holding exactly one number: a constant. Symbols or several words are an error for now. |
 | `#X floatatom ...` | Number box: passes inlet 0 through to its outlet. |
+
+The PDGO device pack maps its eight SDK parameters to `k1`..`k8` and knob
+clicks to `click1`..`click4`; Shift+knob clicks map to `click5`..`click8`.
+Higher-numbered receiver values are zero in that pack. The host tool can set
+all 16 knob and click inputs independently. Click receivers are 0 except in
+the audio block in which their matching click occurs. Each voice receives its
+own pulse for that block.
 
 A receiver name outside the list (`r foo`) is an error naming the box. Writing
 control into a signal inlet, or a signal into a control inlet, is an error
@@ -94,7 +105,7 @@ The message names the box, its canvas position and the reason, for example:
 ```
 frobnicate at 10,20: not an audio object
 / at 10,50: division by zero
-r at 10,20: receiver 'foo' is not bound (use k1..k8, pitch, gate, vel, note)
+r at 10,20: receiver 'foo' is not bound (use k1..k16, click1..click16, pitch, gate, vel, note)
 dac~ at 10,80: dac~ takes a signal, not a control value
 +~ at 10,20: signal loop (a box feeds itself) is not supported
 adc~ at 20,100: adc~ has no input in an engine; use it in an effect
@@ -120,7 +131,9 @@ numbers`. Limits are reported plainly (`too many audio objects (limit 128)`).
 
 - Patches are plain `.pd` text as Pd saves them. `#X text` comments are fine.
 - Put a `dac~` with both inlets wired for stereo; one inlet gives mono.
-- Knobs arrive as `r k1`..`r k8`; patches scale them with `*`, `+`, `-`, `/`
-  and constants. Ranges are the patch's own choice for now.
+- Engine parameters arrive as `r k1`..`r k8`; the runtime also recognizes
+  `r k9`..`r k16` and `r click1`..`r click16`, though the device pack currently
+  supplies only `k1`..`k8` and `click1`..`click8`. Patches scale control values
+  with `*`, `+`, `-`, `/` and constants.
 - The engine takes `notein` (or `r note`) into `mtof` or uses `r pitch`
   directly. The unit's envelope, velocity and pan are left to the unit.

@@ -10,7 +10,8 @@
 //
 // Multiplication is built from 16-bit partial products so that no 64-bit
 // multiply and no assembly is needed; the same code runs on the host and on
-// the Blackfin. Right shift of a negative int32 is arithmetic on both targets.
+// the Blackfin. The approach draws from sf2go; see ../NOTICE.md. Right shift
+// of a negative int32 is arithmetic on both targets.
 #include <stdint.h>
 
 namespace pd {
@@ -57,8 +58,46 @@ static inline int32_t mul_shift(int32_t a, int32_t b) {
     return sat_add((int32_t)((uint32_t)hs << k), (int32_t)(lo >> S));
 }
 
-static inline int32_t mul16(int32_t a, int32_t b) { return mul_shift<16>(a, b); }
-static inline int32_t mul28(int32_t a, int32_t b) { return mul_shift<28>(a, b); }
+static inline int32_t mul16_small(int32_t value, int32_t factor) {
+    if (factor == 65536) return value;
+    if (factor == -65536) return sat_neg(value);
+    bool negative = (value < 0) != (factor < 0);
+    uint32_t av = value < 0 ? 0u - (uint32_t)value : (uint32_t)value;
+    uint32_t af = factor < 0 ? 0u - (uint32_t)factor : (uint32_t)factor;
+    uint32_t low = (av & 0xffffu) * af;
+    uint32_t result = (av >> 16) * af + (low >> 16);
+    if (negative) {
+        if (low & 0xffffu) ++result;
+        if (result > 0x80000000u) return INT32_MIN;
+        return result == 0x80000000u ? INT32_MIN : -(int32_t)result;
+    }
+    return result > (uint32_t)INT32_MAX ? INT32_MAX : (int32_t)result;
+}
+
+static inline int32_t mul16_positive_small(int32_t value, uint16_t factor) {
+    int32_t high = value >> 16;
+    uint32_t low = (uint32_t)value & 0xffffu;
+    int32_t upper = high * (int32_t)factor;
+    uint32_t lower = low * (uint32_t)factor;
+    return upper + (int32_t)(lower >> 16);
+}
+
+static inline int32_t mul16(int32_t a, int32_t b) {
+    if (b >= 0 && b < 65536) return mul16_positive_small(a, (uint16_t)b);
+    if (b == 65536) return a;
+    if (b >= -65536 && b <= 65536) return mul16_small(a, b);
+    if (a >= -65536 && a <= 65536) return mul16_small(b, a);
+    return mul_shift<16>(a, b);
+}
+
+static inline int32_t mul28(int32_t a, int32_t b) {
+    if (b == 0 || a == 0) return 0;
+    if (b == AIC_ONE) return a;
+    if (b == -AIC_ONE) return sat_neg(a);
+    if (a == AIC_ONE) return b;
+    if (a == -AIC_ONE) return sat_neg(b);
+    return mul_shift<28>(a, b);
+}
 
 // Q16.16 -> Q3.28 (exact while in range).
 static inline aic aic_from_q16(q16 v) {

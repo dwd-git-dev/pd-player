@@ -212,18 +212,38 @@ uint16_t inlet_val(B& b, uint32_t n, uint32_t inlet, bool* ok) {
 
 bool name_is(const Document* d, Str name, const char* lit) { return str_eq(d->chars, name, lit); }
 
+bool indexed_receiver(const Document* d, Str name, const char* prefix, uint16_t prefix_len,
+                      uint16_t* index) {
+    if (name.len <= prefix_len) return false;
+    for (uint16_t i = 0; i < prefix_len; ++i)
+        if (d->chars[name.off + i] != prefix[i]) return false;
+    uint16_t value = 0;
+    for (uint16_t i = prefix_len; i < name.len; ++i) {
+        char c = d->chars[name.off + i];
+        if (c < '0' || c > '9') return false;
+        uint16_t digit = (uint16_t)(c - '0');
+        if (i == prefix_len) {
+            if (digit == 0u) return false;
+            value = digit;
+        } else {
+            if (value != 1u || digit > 6u) return false;
+            value = (uint16_t)(value * 10u + digit);
+        }
+    }
+    if (value == 0) return false;
+    *index = (uint16_t)(value - 1u);
+    return true;
+}
+
 uint16_t receiver_val(B& b, uint32_t n, const Atom& a) {
     if (a.is_num) { err_box(b, n, "r needs a name such as r k1"); return PD_NO_VAL; }
     Str name = { a.off, a.len };
     const Document* d = b.d;
-    if (a.len == 2 && name_is(d, name, "k1")) return new_val(b, V_KNOB, 0, 0, 0);
-    if (a.len == 2 && name_is(d, name, "k2")) return new_val(b, V_KNOB, 0, 0, 1);
-    if (a.len == 2 && name_is(d, name, "k3")) return new_val(b, V_KNOB, 0, 0, 2);
-    if (a.len == 2 && name_is(d, name, "k4")) return new_val(b, V_KNOB, 0, 0, 3);
-    if (a.len == 2 && name_is(d, name, "k5")) return new_val(b, V_KNOB, 0, 0, 4);
-    if (a.len == 2 && name_is(d, name, "k6")) return new_val(b, V_KNOB, 0, 0, 5);
-    if (a.len == 2 && name_is(d, name, "k7")) return new_val(b, V_KNOB, 0, 0, 6);
-    if (a.len == 2 && name_is(d, name, "k8")) return new_val(b, V_KNOB, 0, 0, 7);
+    uint16_t index;
+    if (indexed_receiver(d, name, "k", 1, &index))
+        return new_val(b, V_KNOB, 0, 0, index);
+    if (indexed_receiver(d, name, "click", 5, &index))
+        return new_val(b, V_CLICK, 0, 0, index);
     if (name_is(d, name, "pitch")) return new_val(b, V_PITCH, 0, 0, 0);
     if (name_is(d, name, "gate")) return new_val(b, V_GATE, 0, 0, 0);
     if (name_is(b.d, name, "vel")) return new_val(b, V_VEL, 0, 0, 0);
@@ -231,7 +251,7 @@ uint16_t receiver_val(B& b, uint32_t n, const Atom& a) {
     err_clear(b.e);
     err_str(b.e, "receiver '");
     for (uint16_t i = 0; i < a.len && i < 24; ++i) err_ch(b.e, d->chars[a.off + i]);
-    err_str(b.e, "' is not bound (use k1..k8, pitch, gate, vel, note)");
+    err_str(b.e, "' is not bound (use k1..k16, click1..click16, pitch, gate, vel, note)");
     return PD_NO_VAL;
 }
 

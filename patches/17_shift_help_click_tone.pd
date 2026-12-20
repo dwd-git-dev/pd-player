@@ -1,0 +1,16 @@
+#N canvas 0 0 460 300 10;
+#X text 20 10 Shift+Help knob 4 click (click16) gates a short keyboard tone.;
+#X obj 20 35 r click16;
+#X obj 20 60 sig~;
+#X obj 180 35 r pitch;
+#X obj 180 60 osc~;
+#X obj 180 90 *~;
+#X obj 180 120 *~ 0.25;
+#X obj 180 155 dac~;
+#X connect 0 0 1 0;
+#X connect 2 0 3 0;
+#X connect 3 0 4 0;
+#X connect 1 0 4 1;
+#X connect 4 0 5 0;
+#X connect 5 0 6 0;
+#X connect 5 0 6 1;

@@ -6,7 +6,8 @@ namespace pd {
 
 // Per-block inputs. Values not used by the patch are ignored.
 struct PdInputs {
-    q16 knob[8];       // r k1 .. r k8 (Q16.16)
+    q16 knob[16];      // r k1 .. r k16 (Q16.16)
+    q16 click[16];     // r click1 .. r click16 (one-block Q16.16 pulses)
     q16 pitch;         // r pitch, Hz (Q16.16)
     q16 gate;          // r gate, 0 or 1 (Q16.16)
     q16 vel;           // r vel, 0..1 (Q16.16)

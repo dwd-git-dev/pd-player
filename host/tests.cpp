@@ -42,10 +42,19 @@ static void test_mul() {
         CHECK(mul28(a, b) == ref_mul<28>(a, b), "mul28(%d,%d)=%d ref=%d", a, b, mul28(a, b), ref_mul<28>(a, b));
         CHECK(mul_shift<31>(a, b) == ref_mul<31>(a, b), "mul31(%d,%d)=%d ref=%d", a, b, mul_shift<31>(a, b), ref_mul<31>(a, b));
     }
+    const int32_t small_factors[] = { -65537, -65536, -65535, -32769, -32768, -1, 0,
+                                      1, 32767, 32768, 65534, 65535, 65536, 65537 };
+    for (int i = 0; i < n; ++i) for (unsigned j = 0; j < sizeof(small_factors) / sizeof(small_factors[0]); ++j) {
+        int32_t a = edges[i], b = small_factors[j];
+        CHECK(mul16(a, b) == ref_mul<16>(a, b), "small mul16(%d,%d)=%d ref=%d", a, b, mul16(a, b), ref_mul<16>(a, b));
+        CHECK(mul16(b, a) == ref_mul<16>(b, a), "small mul16(%d,%d)=%d ref=%d", b, a, mul16(b, a), ref_mul<16>(b, a));
+    }
     for (int k = 0; k < 300000; ++k) {
         int32_t a = (int32_t)rnd(), b = (int32_t)rnd();
         if (k & 1) { a >>= (k % 20); b >>= (k % 17); }
         CHECK(mul16(a, b) == ref_mul<16>(a, b), "mul16(%d,%d)=%d ref=%d", a, b, mul16(a, b), ref_mul<16>(a, b));
+        int32_t gain = (int32_t)(rnd() & 0xffffu);
+        CHECK(mul16(a, gain) == ref_mul<16>(a, gain), "positive small mul16(%d,%d)=%d ref=%d", a, gain, mul16(a, gain), ref_mul<16>(a, gain));
         CHECK(mul28(a, b) == ref_mul<28>(a, b), "mul28(%d,%d)=%d ref=%d", a, b, mul28(a, b), ref_mul<28>(a, b));
         CHECK(mul_shift<31>(a, b) == ref_mul<31>(a, b), "mul31(%d,%d)=%d ref=%d", a, b, mul_shift<31>(a, b), ref_mul<31>(a, b));
     }
@@ -250,6 +259,27 @@ static void test_knobs_and_control() {
     CHECK(near((double)r.zc_l * 44100.0 / r.frames, 220.0, 2.0), "knob 0.5 -> 220 Hz, got %f", (double)r.zc_l * 44100.0 / r.frames);
     CHECK(near(r.rms_l, 0.35355, 0.004), "knob_osc rms %f", r.rms_l);
 
+    const char* banked =
+        "#N canvas 0 0 300 200 10;\n"
+        "#X obj 20 20 r k16;\n#X obj 20 45 sig~;\n#X obj 20 70 *~ 0.5;\n#X obj 20 95 dac~;\n"
+        "#X connect 0 0 1 0;\n#X connect 1 0 2 0;\n#X connect 2 0 3 0;\n";
+    CHECK(build_text(banked, false), "k16 receiver builds");
+    in.knob[15] = qd(0.5);
+    Rendered k16 = render_patch(1, &in);
+    CHECK(near(k16.peak_l, 0.25, 0.001), "k16 reaches its own knob input, peak %f", k16.peak_l);
+
+    const char* click =
+        "#N canvas 0 0 300 200 10;\n"
+        "#X obj 20 20 r click16;\n#X obj 20 45 sig~;\n#X obj 20 70 *~ 0.5;\n#X obj 20 95 dac~;\n"
+        "#X connect 0 0 1 0;\n#X connect 1 0 2 0;\n#X connect 2 0 3 0;\n";
+    CHECK(build_text(click, false), "click16 receiver builds");
+    in.click[15] = 65536;
+    Rendered clicked = render_patch(1, &in);
+    CHECK(near(clicked.peak_l, 0.5, 0.001), "click16 pulse reaches its receiver");
+    in.click[15] = 0;
+    Rendered unclicked = render_patch(1, &in);
+    CHECK(unclicked.peak_l == 0.0, "click16 is silent without a pulse");
+
     // r k1 -> + 0.5 -> * 440 -> osc~ : knob 0.5 gives 440 Hz
     const char* chain =
         "#N canvas 0 0 300 200 10;\n"
@@ -273,6 +303,26 @@ static void test_knobs_and_control() {
     Rendered l = render_patch(690, &in);
     CHECK(near(l.peak_l, 0.3, 0.004), "line gain peak %f", l.peak_l);
     CHECK(near((double)l.zc_l * 44100.0 / l.frames, 220.0, 2.0), "line osc freq");
+}
+
+static void test_indexed_receivers() {
+    char source[256];
+    for (int clicks = 0; clicks < 2; ++clicks) {
+        for (int i = 0; i < 16; ++i) {
+            std::snprintf(source, sizeof source,
+                "#N canvas 0 0 300 200 10;\n"
+                "#X obj 20 20 r %s%d;\n#X obj 20 45 sig~;\n#X obj 20 70 dac~;\n"
+                "#X connect 0 0 1 0;\n#X connect 1 0 2 0;\n",
+                clicks ? "click" : "k", i + 1);
+            CHECK(build_text(source, false), "%s%d receiver builds", clicks ? "click" : "k", i + 1);
+            PdInputs in;
+            std::memset(&in, 0, sizeof in);
+            if (clicks) in.click[i] = 65536;
+            else in.knob[i] = 65536;
+            Rendered r = render_patch(1, &in);
+            CHECK(near(r.peak_l, 1.0, 0.001), "%s%d reaches its own input", clicks ? "click" : "k", i + 1);
+        }
+    }
 }
 
 static void test_mix_clip_noise_div() {
@@ -387,6 +437,8 @@ static void test_errors() {
     CHECK(e && std::strstr(e, "constant"), "div by value: %s", e ? e : "(built)");
     e = build_error("#N canvas 0 0 300 200 10;\n#X obj 10 20 r foo;\n#X obj 10 50 osc~;\n#X connect 0 0 1 0;\n", false);
     CHECK(e && std::strstr(e, "not bound") && std::strstr(e, "foo"), "unbound receiver: %s", e ? e : "(built)");
+    e = build_error("#N canvas 0 0 300 200 10;\n#X obj 10 20 r k17;\n#X obj 10 50 sig~;\n#X obj 10 80 dac~;\n#X connect 0 0 1 0;\n#X connect 1 0 2 0;\n", false);
+    CHECK(e && std::strstr(e, "not bound") && std::strstr(e, "k17"), "receiver limit: %s", e ? e : "(built)");
     e = build_error("#N canvas 0 0 300 200 10;\n#X obj 10 20 +~;\n#X obj 10 50 dac~;\n#X connect 0 0 0 1;\n#X connect 0 0 1 0;\n", false);
     CHECK(e && std::strstr(e, "signal loop"), "self loop: %s", e ? e : "(built)");
     e = build_error("#N canvas 0 0 300 200 10;\n#X obj 10 20 +~;\n#X obj 60 20 *~ 0.5;\n#X connect 0 0 1 0;\n#X connect 1 0 0 1;\n#X obj 10 50 dac~;\n#X connect 1 0 2 0;\n", false);
@@ -439,6 +491,7 @@ int main() {
     test_sine();
     test_subpatch_and_filter();
     test_knobs_and_control();
+    test_indexed_receivers();
     test_mix_clip_noise_div();
     test_engine_and_stereo();
     test_errors();

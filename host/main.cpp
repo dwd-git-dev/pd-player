@@ -47,7 +47,8 @@ static void usage() {
         "usage: pdgo-host PATCH.pd --out FILE.wav [options]\n"
         "  --engine          build as a level 9 engine (88.2 kHz, 128-frame blocks)\n"
         "  --blocks N        blocks to render (default 690, about one second)\n"
-        "  --knob 1..8 V     value for r k1 .. r k8 (default 0)\n"
+        "  --knob 1..16 V    value for r k1 .. r k16 (default 0)\n"
+        "  --click 1..16     pulse r click1 .. r click16 in the first block\n"
         "  --pitch HZ        value for r pitch (default 440)\n"
         "  --gate 0|1        value for r gate (default 1)\n"
         "  --vel V           value for r vel (default 1)\n"
@@ -67,6 +68,7 @@ int main(int argc, char** argv) {
     in.pitch = from_double(440.0); in.gate = from_double(1.0);
     in.vel = from_double(1.0); in.note = from_double(69.0);
     double adc_hz = 0.0, adc_level = 0.5;
+    int click = 0;
 
     for (int i = 1; i < argc; ++i) {
         const char* a = argv[i];
@@ -78,8 +80,12 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(a, "--blocks")) { blocks = (uint32_t)std::strtoul(v, 0, 10); ++i; }
         else if (!std::strcmp(a, "--knob")) {
             int k = std::atoi(v); ++i;
-            if (k < 1 || k > 8 || i + 1 >= argc) { usage(); return 2; }
+            if (k < 1 || k > 16 || i + 1 >= argc) { usage(); return 2; }
             in.knob[k - 1] = from_double(std::atof(argv[++i]));
+        }
+        else if (!std::strcmp(a, "--click")) {
+            click = std::atoi(v); ++i;
+            if (click < 1 || click > 16) { usage(); return 2; }
         }
         else if (!std::strcmp(a, "--pitch")) { in.pitch = from_double(std::atof(v)); ++i; }
         else if (!std::strcmp(a, "--gate")) { in.gate = from_double(std::atof(v)); ++i; }
@@ -116,6 +122,7 @@ int main(int argc, char** argv) {
     double phase = 0.0, step = 2.0 * 3.14159265358979323846 * adc_hz / (double)rate;
     double suml = 0.0, peak = 0.0;
     for (uint32_t b = 0; b < blocks; ++b) {
+        if (click > 0) in.click[click - 1] = b == 0 ? 65536 : 0;
         if (adc_hz > 0.0) {
             for (uint32_t i = 0; i < frame_cap; ++i) {
                 double s = std::sin(phase) * adc_level;
